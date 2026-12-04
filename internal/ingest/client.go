@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Scenario is a scenario saved in the dashboard, as served to the engine.
+// Scenario is a scenario saved in the API, as served to the engine.
 type Scenario struct {
 	Name    string          `json:"name"`
 	Version int             `json:"version"`

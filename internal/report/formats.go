@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/shangai2405/paychaos/internal/audit"
-	"github.com/shangai2405/paychaos/internal/money"
+	"github.com/shangai2405/paychao/internal/audit"
+	"github.com/shangai2405/paychao/internal/money"
 )
 
 // JUnit output follows the de facto schema most CI systems (GitHub Actions

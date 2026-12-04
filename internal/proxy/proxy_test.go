@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/audit"
-	"github.com/shangai2405/paychaos/internal/chaos"
-	"github.com/shangai2405/paychaos/internal/mock"
+	"github.com/shangai2405/paychao/internal/audit"
+	"github.com/shangai2405/paychao/internal/chaos"
+	"github.com/shangai2405/paychao/internal/mock"
 )
 
 type harness struct {

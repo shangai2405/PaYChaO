@@ -10,7 +10,7 @@ import (
 	mrand "math/rand/v2"
 	"time"
 
-	"github.com/shangai2405/paychaos/examples/internal/pp"
+	"github.com/shangai2405/paychao/examples/internal/pp"
 )
 
 func main() {

@@ -1,6 +1,6 @@
-# Without a dashboard: run your tests through paychaos on the pull request and
+# Without the API: run your tests through paychaos on the pull request and
 # on its base branch with the same seed and scenario, then fail only on findings
-# the pull request introduces, comparing the two JSON reports. With a dashboard,
+# the pull request introduces, comparing the two JSON reports. With the API,
 # github-actions.yml is simpler and also comments on the pull request.
 # Assumes your tests read the PayPal API base URL from PAYPAL_API_BASE and
 # that `make integration-test` drives your checkout flow.
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
-      - run: go install github.com/shangai2405/paychaos/cmd/paychaos@latest
+      - run: go install github.com/shangai2405/paychao/cmd/paychaos@latest
 
       - name: baseline (base branch)
         uses: actions/checkout@v4
@@ -41,5 +41,5 @@ jobs:
       - name: fail on new findings
         run: paychaos compare -fail-on medium "$RUNNER_TEMP/baseline.json" current.json
 
-      # Optional: stream both runs to a shared dashboard as well, by adding
+      # Optional: stream both runs to a shared paychaos API as well, by adding
       #   -report-to ${{ vars.PAYCHAOS_API }}   with   env: PAYCHAOS_TOKEN: ${{ secrets.PAYCHAOS_TOKEN }}

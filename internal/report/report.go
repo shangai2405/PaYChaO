@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/audit"
-	"github.com/shangai2405/paychaos/internal/chaos"
-	"github.com/shangai2405/paychaos/internal/money"
-	"github.com/shangai2405/paychaos/internal/webhook"
+	"github.com/shangai2405/paychao/internal/audit"
+	"github.com/shangai2405/paychao/internal/chaos"
+	"github.com/shangai2405/paychao/internal/money"
+	"github.com/shangai2405/paychao/internal/webhook"
 )
 
 // Report is the full machine-readable result of a run.

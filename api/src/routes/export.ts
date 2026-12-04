@@ -113,7 +113,7 @@ export async function exportRoutes(app: FastifyInstance, pool: pg.Pool): Promise
   /**
    * GET /api/runs/:id/export?format=json|junit|markdown
    * Downloads a stored run in the same formats the engine writes, so a run
-   * streamed from CI can be re-exported later from the dashboard.
+   * streamed from CI can be re-exported later from the API.
    */
   app.get<{ Params: { id: string } }>('/api/runs/:id/export', async (req, reply) => {
     const id = uuid.parse(req.params.id);

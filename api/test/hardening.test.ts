@@ -99,7 +99,7 @@ describe('auth failure limiter', () => {
 });
 
 describe('startup security', () => {
-  it('refuses an open dashboard on a public address', () => {
+  it('refuses an unauthenticated API on a public address', () => {
     expect(checkStartupSecurity({ host: '127.0.0.1' })).toEqual([]);
     expect(checkStartupSecurity({ host: '0.0.0.0' })[0]).toMatch(/refusing/);
     expect(checkStartupSecurity({ host: '0.0.0.0', allowOpen: true })).toEqual([]);
@@ -198,28 +198,16 @@ describe('run export', () => {
   });
 });
 
-describe('static dashboard', () => {
-  it('falls back to index.html for pages but 404s missing assets', async () => {
-    const { mkdtempSync, writeFileSync, mkdirSync } = await import('node:fs');
-    const { join } = await import('node:path');
-    const { tmpdir } = await import('node:os');
+describe('no web UI', () => {
+  it('answers JSON 404 for anything outside the API', async () => {
     const { buildApp } = await import('../src/app.js');
-    const dir = mkdtempSync(join(tmpdir(), 'pcweb-'));
-    mkdirSync(join(dir, 'assets'));
-    writeFileSync(join(dir, 'index.html'), '<!doctype html><div id="root"></div>');
-    writeFileSync(join(dir, 'assets', 'app-abc.js'), 'console.log(1)');
-    const app = await buildApp({ pool: ctx.pool, hub: ctx.hub, staticDir: dir });
+    const app = await buildApp({ pool: ctx.pool, hub: ctx.hub });
     try {
-      const page = await app.inject({ url: '/projects/123' });
-      expect(page.statusCode).toBe(200);
-      expect(page.headers['content-type']).toContain('text/html');
-      expect(page.headers['cache-control']).toBe('no-cache');
-      const asset = await app.inject({ url: '/assets/app-abc.js' });
-      expect(asset.statusCode).toBe(200);
-      expect(asset.headers['cache-control']).toContain('immutable');
-      expect((await app.inject({ url: '/assets/app-old.js' })).statusCode).toBe(404);
-      expect((await app.inject({ url: '/favicon.ico' })).statusCode).toBe(404);
-      expect((await app.inject({ url: '/api/nope' })).statusCode).toBe(404);
+      for (const url of ['/', '/projects/123', '/assets/app.js', '/api/nope']) {
+        const res = await app.inject({ url });
+        expect(res.statusCode).toBe(404);
+        expect(res.json()).toEqual({ error: 'not found' });
+      }
     } finally {
       await app.close();
     }

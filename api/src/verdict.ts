@@ -175,7 +175,7 @@ function table(items: VerdictItem[]): string {
   return lines.join('\n');
 }
 
-/** A pull-request comment body. The caller adds links (it knows the dashboard URL). */
+/** A pull-request comment body. The caller adds links (the run id and CI job). */
 export function verdictMarkdown(v: Omit<Verdict, 'markdown'>): string {
   const out: string[] = [];
   const newHigh = v.new.filter((i) => i.severity === 'HIGH').length;

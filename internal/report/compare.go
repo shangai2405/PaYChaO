@@ -7,7 +7,7 @@ import (
 	"os"
 	"sort"
 
-	"github.com/shangai2405/paychaos/internal/audit"
+	"github.com/shangai2405/paychao/internal/audit"
 )
 
 // Load reads a JSON report written by WriteJSON.

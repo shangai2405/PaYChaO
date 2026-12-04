@@ -2,13 +2,11 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from './errors.js';
 
 /**
- * Response headers for every route. The dashboard is a same-origin SPA built
- * by Vite with no inline scripts, so a strict CSP costs nothing.
+ * Response headers for every route. The API serves JSON only, so the CSP
+ * forbids everything.
  */
 export const SECURITY_HEADERS: Record<string, string> = {
-  'content-security-policy':
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-    "connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+  'content-security-policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
@@ -102,7 +100,7 @@ export async function limited<T>(limiter: AuthFailureLimiter, req: FastifyReques
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
 
 /**
- * Refuses to start an open dashboard on a non-loopback address. Ingest is
+ * Refuses to start an unauthenticated API on a non-loopback address. Ingest is
  * always token-protected, but without ADMIN_TOKEN anyone who can reach the
  * port can read every run and mint ingest tokens.
  */
@@ -113,8 +111,8 @@ export function checkStartupSecurity(env: { host: string; adminToken?: string; a
   }
   if (!env.adminToken && !LOOPBACK.has(env.host) && !env.allowOpen) {
     problems.push(
-      `refusing to serve an unauthenticated dashboard on ${env.host}: set ADMIN_TOKEN, bind HOST=127.0.0.1, ` +
-        'or set ALLOW_OPEN_DASHBOARD=true if the port is only reachable from this machine',
+      `refusing to serve an unauthenticated API on ${env.host}: set ADMIN_TOKEN, bind HOST=127.0.0.1, ` +
+        'or set ALLOW_OPEN_API=true if the port is only reachable from this machine',
     );
   }
   return problems;

@@ -1,5 +1,7 @@
 # Product roadmap
 
+> **4 December 2026:** the React dashboard has been removed and paychaos is now terminal-only (Go CLI, plus an optional JSON API for run history). Mentions of the dashboard below describe the November 2026 state and are kept as a record.
+
 paychaos finds the payment bugs that only appear when networks misbehave: a capture or refund that PayPal performed but whose answer never reached your code, followed by a retry that does it again. This document records where the product stands after the November 2026 review, what was improved, and where it should go next.
 
 ## 1. Who it is for and the problem it solves
