@@ -3,8 +3,6 @@
 //
 //	paychaos [flags] [-- CMD] run the fault-injecting proxy (and optional webhook relay);
 //	                          with a command, run it against the proxy and stop when it exits
-//	paychaos ci [flags] -- CMD the same for CI: pull-request details, verdict, PR comment
-//	paychaos upload-spill [FILE...] upload results saved while the API was unreachable
 //	paychaos verify-sandbox   measure real PayPal sandbox behaviour into a profile
 //	paychaos mock [-listen]   run the bundled PayPal-shaped mock API
 //	paychaos scenario         print the default scenario as JSON
@@ -34,7 +32,6 @@ import (
 
 	"github.com/shangai2405/paychao/internal/audit"
 	"github.com/shangai2405/paychao/internal/chaos"
-	"github.com/shangai2405/paychao/internal/ingest"
 	"github.com/shangai2405/paychao/internal/mock"
 	"github.com/shangai2405/paychao/internal/proxy"
 	"github.com/shangai2405/paychao/internal/report"
@@ -68,10 +65,6 @@ func cli(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return runValidate(args[1:], stdout, stderr)
 		case "compare":
 			return runCompare(args[1:], stdout, stderr)
-		case "ci":
-			return run(ctx, append([]string{"-ci"}, args[1:]...), stdout, stderr)
-		case "upload-spill":
-			return runUploadSpill(ctx, args[1:], stdout, stderr)
 		case "verify-sandbox":
 			return runVerifySandbox(ctx, args[1:], stdout, stderr)
 		case "version":
@@ -90,7 +83,7 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("paychaos", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	listen := fs.String("listen", "127.0.0.1:8080", "address the API proxy listens on")
+	listen := fs.String("listen", "127.0.0.1:8080", "address the proxy listens on")
 	upstream := fs.String("upstream", "https://api-m.sandbox.paypal.com", `upstream API base URL (a PayPal sandbox host), or "mock" for the built-in mock`)
 	var allow listFlag
 	fs.Var(&allow, "allow-upstream", "extra upstream host[:port] to accept, e.g. a mock started with `paychaos mock` (repeatable)")
@@ -103,17 +96,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	mdPath := fs.String("markdown", "", "also write a Markdown summary to this file (\"-\" for stdout), e.g. $GITHUB_STEP_SUMMARY")
 	duration := fs.Duration("duration", 0, "stop automatically after this long (0 = until Ctrl-C)")
 	failOnHigh := fs.Bool("fail-on-high", true, "exit with status 2 if any HIGH finding was detected (for CI)")
-	reportTo := fs.String("report-to", "", "paychaos API base URL to stream this run to, e.g. http://127.0.0.1:3000")
-	token := fs.String("token", "", "project ingest token for -report-to (default $PAYCHAOS_TOKEN)")
-	runName := fs.String("run-name", "", "label for this run in the API")
 	mockDelay := fs.Duration("mock-exec-delay", 0, "with -upstream mock: how long each POST executes (same-id retries meanwhile collide)")
 	mockErrEvery := fs.Int("mock-server-error-every", 0, "with -upstream mock: every Nth POST returns 500 after creating the resource")
 	mockTTL := fs.Duration("mock-request-id-ttl", 0, "with -upstream mock: forget PayPal-Request-Id values after this long, to test late retries")
 	settleAfter := fs.Duration("settle-after", 30*time.Minute, "judge and release operations idle this long, to bound memory on long runs (0 = keep every request until exit)")
-	scenarioName := fs.String("scenario", "", "load a scenario saved in the API by name (needs -report-to and a token); instead of -config")
-	ciMode := fs.Bool("ci", false, "read pull-request details from GitHub Actions or GitLab CI, then print the verdict against the base branch and comment on the pull request (set by `paychaos ci`)")
-	failOn := fs.String("fail-on", "", "exit 2 when: high (any HIGH finding), new-high (a HIGH problem the base branch did not have), new-any, or none. Default: new-high with -ci, otherwise high")
-	prComment := fs.Bool("pr-comment", true, "with -ci on GitHub: create or update one pull-request comment with the verdict (needs $GITHUB_TOKEN with pull-requests: write)")
+	failOn := fs.String("fail-on", "", "exit 2 when: high (any HIGH finding) or none. Default: high, or none with -fail-on-high=false")
 	mockProfile := fs.String("mock-profile", "", "with -upstream mock: a provider profile from `paychaos verify-sandbox`, so the mock answers like the measured sandbox")
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -126,76 +113,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	policy := failHigh
-	switch {
-	case *failOn != "":
-		var err error
-		if policy, err = parseFailPolicy(*failOn); err != nil {
-			log.Error(err.Error())
-			return 1
-		}
-	case !*failOnHigh: // only ever set explicitly, so it wins over the -ci default
-		policy = failNone
-	case *ciMode:
-		policy = failNewHigh
+	failOnHighFinding := *failOnHigh
+	switch *failOn {
+	case "":
+	case "high":
+		failOnHighFinding = true
+	case "none":
+		failOnHighFinding = false
+	default:
+		log.Error("-fail-on must be high or none", "value", *failOn)
+		return 1
 	}
-	if policy.needsVerdict() && *reportTo == "" {
-		log.Warn("-fail-on " + string(policy) + " compares with earlier runs stored in the API and needs -report-to; failing on any HIGH finding instead")
-	}
-
-	tok := *token
-	if tok == "" {
-		tok = os.Getenv("PAYCHAOS_TOKEN")
-	}
-	ingestOpts := ingest.Options{BaseURL: *reportTo, Token: tok, Logger: log}
 
 	cfg := chaos.DefaultConfig()
-	var scen ingest.Scenario
-	switch {
-	case *cfgPath != "" && *scenarioName != "":
-		log.Error("use -config or -scenario, not both")
-		return 1
-	case *cfgPath != "":
+	if *cfgPath != "" {
 		var err error
 		if cfg, err = chaos.LoadConfig(*cfgPath); err != nil {
 			log.Error("invalid scenario", "err", err)
 			return 1
 		}
-	case *scenarioName != "":
-		if *reportTo == "" || tok == "" {
-			log.Error("-scenario loads from the API: it needs -report-to and -token (or $PAYCHAOS_TOKEN)")
-			return 1
-		}
-		var err error
-		if scen, err = ingest.FetchScenario(ctx, *reportTo, tok, *scenarioName); err != nil {
-			log.Error("could not load scenario", "name", *scenarioName, "err", err)
-			return 1
-		}
-		if cfg, err = chaos.ParseConfig("scenario "+*scenarioName, scen.Config); err != nil {
-			log.Error("invalid scenario", "err", err)
-			return 1
-		}
-		log.Info("loaded scenario from the API", "name", scen.Name, "version", scen.Version)
 	}
 	if *seed >= 0 {
 		cfg.Seed = uint64(*seed)
-	}
-
-	var ci *ingest.CI
-	if *ciMode {
-		if ci = detectCI(os.Getenv); ci == nil {
-			log.Warn("-ci: not running in GitHub Actions or GitLab CI; the run has no branch or pull-request details")
-		}
-	}
-
-	var streamer *ingest.Streamer
-	if *reportTo != "" {
-		var err error
-		if streamer, err = ingest.New(ingestOpts); err != nil {
-			log.Error("-report-to needs -token or $PAYCHAOS_TOKEN", "err", err)
-			return 1
-		}
-		uploadPendingSpills(ctx, ingestOpts, log)
 	}
 
 	engine := chaos.NewEngine(cfg)
@@ -203,12 +142,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		WithRequestIDPaths(cfg.RequestIDPaths).
 		WithOperationID(cfg.OperationID).
 		WithSettleAfter(*settleAfter)
-	if streamer != nil {
-		auditor.WithHooks(streamer.Hooks())
-	}
 
 	var up *url.URL
-	upstreamLabel := *upstream
 	if *upstream == "mock" {
 		mo := mock.Options{ExecDelay: *mockDelay, ServerErrorEvery: *mockErrEvery, RequestIDTTL: *mockTTL}
 		if *mockProfile != "" {
@@ -272,17 +207,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		whAddr = wln.Addr().String()
 		relay = webhook.New(*whTarget, cfg.Webhooks, chaos.NewStream(cfg.Seed, chaos.StreamWebhooks), log)
-		if streamer != nil {
-			relay.OnDelivery(streamer.OnDelivery)
-		}
 		servers = append(servers, server{&http.Server{Handler: relay, ReadHeaderTimeout: 10 * time.Second}, wln})
-	}
-
-	if streamer != nil {
-		scenJSON, _ := json.Marshal(cfg)
-		streamer.Start(ingest.RunMeta{Name: *runName, Seed: cfg.Seed, Upstream: upstreamLabel, Scenario: scenJSON,
-			StartedAt: time.Now().UTC(), Version: version, ScenarioName: scen.Name, ScenarioVersion: scen.Version, CI: ci})
-		log.Info("streaming run to API", "url", *reportTo, "run_id", streamer.RunID())
 	}
 
 	errc := make(chan error, len(servers))
@@ -346,24 +271,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	rep := report.Build(cfg.Seed, auditor, relay)
-	finished := false
-	if streamer != nil {
-		faults := map[string]int{}
-		for f, n := range rep.FaultsApplied {
-			faults[string(f)] = n
-		}
-		closeCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		st, err := streamer.Close(closeCtx, ingest.Finish{FinishedAt: time.Now().UTC(), Findings: rep.Findings,
-			FaultsApplied: faults, Webhooks: rep.Webhooks, WebhookNotes: rep.WebhookNotes, RequestCount: rep.RequestCount})
-		cancel()
-		finished = err == nil
-		if err != nil {
-			log.Warn("could not finish streaming the run; it is saved locally and uploads on the next run", "err", err, "file", streamer.SpillPath())
-		} else if st.Spilled > 0 {
-			log.Warn("some events could not be sent; they are saved locally and upload on the next run", "spilled", st.Spilled, "file", streamer.SpillPath())
-		}
-		fmt.Fprintf(stdout, "Streamed run %s: %d events in %d batches\n", streamer.RunID(), st.Sent, st.Batches)
-	}
 	rep.WriteText(stdout)
 	if err := rep.WriteJSON(*reportPath); err != nil {
 		log.Error("writing report", "err", err)
@@ -380,122 +287,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			log.Error("writing Markdown report", "err", err)
 		}
 	}
-	var verdict *ingest.Verdict
-	if streamer != nil && finished && (*ciMode || policy.needsVerdict()) {
-		verdict = reportVerdict(ctx, verdictArgs{opts: ingestOpts, runID: streamer.RunID(), ci: ci,
-			mdPath: *mdPath, prComment: *prComment && *ciMode}, stdout, log)
-	}
-	if policy.fails(rep.HasHigh(), verdict) {
+	if failOnHighFinding && rep.HasHigh() {
 		return 2
-	}
-	return 0
-}
-
-type verdictArgs struct {
-	opts      ingest.Options
-	runID     string
-	ci        *ingest.CI
-	mdPath    string
-	prComment bool
-}
-
-// reportVerdict fetches the run's verdict, prints it, adds it to the CI job
-// summary and, on a GitHub pull request, to the pull request. Failures here
-// are logged, not fatal: the run itself is already stored.
-func reportVerdict(ctx context.Context, a verdictArgs, stdout io.Writer, log *slog.Logger) *ingest.Verdict {
-	vctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), verdictTimeout)
-	defer cancel()
-	v, err := ingest.FetchVerdict(vctx, a.opts.BaseURL, a.opts.Token, a.runID)
-	if err != nil {
-		log.Warn("could not get the verdict from the API", "err", err)
-		return nil
-	}
-	body := commentBody(v, a.runID, a.ci)
-	visible := strings.TrimPrefix(body, commentMarker+"\n")
-	fmt.Fprintf(stdout, "\n%s\n", strings.TrimSpace(visible))
-	summary := a.mdPath
-	if summary == "" || summary == "-" {
-		summary = os.Getenv("GITHUB_STEP_SUMMARY")
-	}
-	if summary != "" {
-		if f, err := os.OpenFile(summary, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
-			fmt.Fprintf(f, "\n%s\n", visible)
-			_ = f.Close()
-		}
-	}
-	if a.prComment && a.ci != nil && a.ci.Provider == "github" && a.ci.PRNumber > 0 {
-		tok := os.Getenv("GITHUB_TOKEN")
-		if tok == "" {
-			log.Warn("no $GITHUB_TOKEN: not commenting on the pull request (pass secrets.GITHUB_TOKEN and grant pull-requests: write)")
-			return &v
-		}
-		url, err := githubComment(vctx, &http.Client{Timeout: 15 * time.Second}, os.Getenv("GITHUB_API_URL"), a.ci.Repo, a.ci.PRNumber, tok, body)
-		if err != nil {
-			log.Warn("could not comment on the pull request", "err", err)
-		} else {
-			log.Info("verdict posted on the pull request", "comment", url)
-		}
-	}
-	return &v
-}
-
-// uploadPendingSpills sends results an earlier run could not deliver, before
-// this run starts. Only files whose run has ended (or that have not been
-// written to for ten minutes) are touched, so a concurrent engine's live
-// spill file is left alone.
-func uploadPendingSpills(ctx context.Context, opts ingest.Options, log *slog.Logger) {
-	files, err := ingest.PendingSpills(".", 10*time.Minute, time.Now())
-	if err != nil || len(files) == 0 {
-		return
-	}
-	for _, f := range files {
-		uctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		res, err := ingest.UploadSpill(uctx, opts, f)
-		cancel()
-		if err != nil {
-			log.Warn("could not upload saved results; kept for next time", "file", f, "err", err)
-			continue
-		}
-		log.Info("uploaded results saved by an earlier run", "file", f, "run_id", res.RunID, "events", res.Events, "finished", res.Finished)
-	}
-}
-
-func runUploadSpill(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("upload-spill", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	reportTo := fs.String("report-to", "", "paychaos API base URL")
-	token := fs.String("token", "", "project ingest token (default $PAYCHAOS_TOKEN)")
-	if err := fs.Parse(args); err != nil {
-		return 1
-	}
-	tok := *token
-	if tok == "" {
-		tok = os.Getenv("PAYCHAOS_TOKEN")
-	}
-	if *reportTo == "" || tok == "" {
-		fmt.Fprintln(stderr, "usage: paychaos upload-spill -report-to URL [-token T] [FILE...]  (default: every paychaos-spill-*.ndjson here)")
-		return 1
-	}
-	files := fs.Args()
-	if len(files) == 0 {
-		var err error
-		if files, err = ingest.PendingSpills(".", 0, time.Now()); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-	}
-	bad := 0
-	for _, f := range files {
-		res, err := ingest.UploadSpill(ctx, ingest.Options{BaseURL: *reportTo, Token: tok}, f)
-		if err != nil {
-			fmt.Fprintf(stderr, "FAIL %s: %v\n", f, err)
-			bad++
-			continue
-		}
-		fmt.Fprintf(stdout, "ok   %s: run %s, %d events, finished=%v\n", f, res.RunID, res.Events, res.Finished)
-	}
-	if bad > 0 {
-		return 1
 	}
 	return 0
 }

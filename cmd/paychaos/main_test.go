@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -131,54 +130,6 @@ func TestAllowUpstreamAcceptsLocalMock(t *testing.T) {
 	host := strings.TrimPrefix(m.URL, "http://")
 	_, stop := startRun(t, "-upstream", m.URL, "-allow-upstream", host, "-report", filepath.Join(t.TempDir(), "r.json"))
 	if code, _ := stop(); code != 0 {
-		t.Fatalf("exit %d", code)
-	}
-}
-
-// Streaming: the run, its batches and the finish message reach the API.
-func TestReportToStreamsRun(t *testing.T) {
-	var mu sync.Mutex
-	var paths []string
-	var finish map[string]any
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		paths = append(paths, r.Method+" "+r.URL.Path)
-		if r.Header.Get("Authorization") != "Bearer pct_x" {
-			w.WriteHeader(401)
-			return
-		}
-		if strings.HasSuffix(r.URL.Path, "/finish") {
-			_ = json.NewDecoder(r.Body).Decode(&finish)
-		}
-	}))
-	defer api.Close()
-	dir := t.TempDir()
-	addr, stop := startRun(t, "-upstream", "mock", "-config", writeScenario(t, dir), "-report", filepath.Join(dir, "r.json"),
-		"-report-to", api.URL, "-token", "pct_x", "-fail-on-high=false")
-	_ = createOrder(t, addr)
-	_ = createOrder(t, addr)
-	code, out := stop()
-	if code != 0 || !strings.Contains(out, "Streamed run") {
-		t.Fatalf("exit %d\n%s", code, out)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	joined := strings.Join(paths, "\n")
-	for _, want := range []string{"PUT /api/ingest/runs/", "/batches", "/finish"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("missing %q in\n%s", want, joined)
-		}
-	}
-	if finish == nil || finish["request_count"].(float64) != 2 {
-		t.Fatalf("finish %+v", finish)
-	}
-}
-
-func TestReportToNeedsToken(t *testing.T) {
-	t.Setenv("PAYCHAOS_TOKEN", "")
-	var out, errOut bytes.Buffer
-	if code := cli(context.Background(), []string{"-upstream", "mock", "-report-to", "http://127.0.0.1:1"}, &out, &errOut); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
 }

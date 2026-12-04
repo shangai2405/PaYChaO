@@ -1,6 +1,6 @@
 # QA report: production-quality review, 10 November 2026
 
-> **4 December 2026:** the React dashboard has been removed and paychaos is now terminal-only (Go CLI, plus an optional JSON API for run history). Mentions of the dashboard below describe the November 2026 state and are kept as a record.
+> **4 December 2026:** paychaos is now a terminal-only Go tool. The React dashboard, the TypeScript API, PostgreSQL, Docker and the k6 load test have been removed. Mentions of them below describe the November 2026 state and are kept as a record.
 
 Scope: the PayPal build of paychaos (engine, API, database, dashboard, Docker image, CI), reviewed end to end and upgraded. Each defect below was found by reading the code, by running the application, or by one of the new automated tests; each was fixed and then verified by a test or a recorded check. Severities: **High** (security or data at risk), **Medium** (a user-visible failure or a real operational risk), **Low** (polish, hygiene, or a latent problem).
 

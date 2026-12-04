@@ -17,7 +17,6 @@ It is a small proxy, written in Go with no third-party dependencies, that sits b
 - [How it works](#how-it-works)
 - [Try it in one minute](#try-it-in-one-minute)
 - [Use it with your app](#use-it-with-your-app)
-- [Run history (optional API)](#run-history-optional-api)
 - [Scenarios and faults](#scenarios-and-faults)
 - [What it flags](#what-it-flags)
 - [Running it in CI](#running-it-in-ci)
@@ -80,13 +79,11 @@ flowchart LR
     paypal -.->|"webhooks"| relay
     relay -.->|"duplicated, delayed, reordered"| app
     auditor --> files["Terminal summary, JSON, JUnit, Markdown"]
-    auditor -.->|"optional: -report-to"| api["API (Node, Fastify)"]
-    api --> db[("PostgreSQL")]
 ```
 
 1. **Break.** Every request is checked against the rules in a *scenario* file. A rule can inject a fault: reset the connection after PayPal has processed the request, answer 500, hold the response past your client's timeout, expire the access token, rate-limit. The webhook relay can duplicate, delay and reorder PayPal's webhooks.
 2. **Watch.** The auditor groups attempts into operations and checks each retry: same id or a new one? Did it back off? Did it refresh the token? Did it look the order up after a `422`?
-3. **Report.** Every finding names the resources involved (both refund ids, say) and the **amount it puts at risk**, per currency, never converted. You get a terminal summary and a JSON report, optionally JUnit and Markdown, and optionally a live stream into the API, which keeps run history. There is no web UI: everything happens in the terminal.
+3. **Report.** Every finding names the resources involved (both refund ids, say) and the **amount it puts at risk**, per currency, never converted. You get a terminal summary and a JSON report, optionally JUnit and Markdown. It is a single Go binary with no web UI, database or server to run: everything happens in the terminal.
 
 Every fault decision comes from a seeded random generator. The same seed and the same request order give the same faults, so a failing run can be replayed exactly.
 
@@ -150,8 +147,6 @@ Here `-webhook-target` is your app's webhook endpoint. Expose the relay through 
 |---|---|
 | `paychaos [flags]` | Run the fault proxy (and the webhook relay, if asked) until Ctrl-C |
 | `paychaos [flags] -- CMD ARGS...` | Run the proxy, run `CMD` against it (`PAYCHAOS_PROXY_URL` is set for it), and stop when `CMD` exits |
-| `paychaos ci [flags] -- CMD ARGS...` | The same for CI: reads the pull request from GitHub Actions or GitLab CI, prints the verdict against the base branch, comments on the pull request |
-| `paychaos upload-spill -report-to URL [FILE...]` | Upload results saved while the API was unreachable |
 | `paychaos verify-sandbox` | Measure real PayPal sandbox behaviour into a profile for `-mock-profile` |
 | `paychaos mock [-listen ADDR]` | Run the PayPal-shaped mock on its own (default `127.0.0.1:12111`) |
 | `paychaos scenario` | Print the default scenario as JSON |
@@ -173,12 +168,9 @@ Here `-webhook-target` is your app's webhook endpoint. Expose the relay through 
 | `-report` | `paychaos-report.json` | Where to write the JSON report |
 | `-junit` / `-markdown` | | Also write JUnit XML / a Markdown summary |
 | `-fail-on-high` | `true` | Exit `2` if any HIGH finding exists |
-| `-fail-on` | `high` (`new-high` with `ci`) | Exit `2` on: `high`, `new-high`, `new-any` or `none` |
-| `-scenario` | | Load a scenario saved in the API by name (needs `-report-to`), instead of `-config` |
+| `-fail-on` | `high` | Exit `2` on any HIGH finding (`high`) or never (`none`) |
 | `-mock-profile` | | With `-upstream mock`: answer like a profile measured by `verify-sandbox` |
-| `-pr-comment` | `true` | With `ci` on GitHub: create or update one pull-request comment |
 | `-webhook-listen` / `-webhook-target` | | Turn on the webhook relay |
-| `-report-to` / `-token` / `-run-name` | | Stream the run to the API (`-token` defaults to `$PAYCHAOS_TOKEN`) |
 | `-settle-after` | `30m` | Judge and release operations idle this long, to keep memory flat on long runs |
 | `-mock-exec-delay`, `-mock-server-error-every`, `-mock-request-id-ttl` | | Tune the built-in mock |
 
@@ -195,115 +187,45 @@ paychaos -upstream mock -mock-profile paypal.profile.json ...            # the m
 
 It talks only to the PayPal sandbox over HTTPS, reads credentials from the environment and never writes them anywhere. It creates one order, prints an approval link and waits for you to approve it as a sandbox buyer, then prints *matches*, *differs* or *failed* for each check. `paychaos verify-sandbox -upstream mock` runs the same checks against the built-in mock as a self-test.
 
-## Run history (optional API)
-
-The engine works on its own: the terminal summary and the report files are everything you need for a single run. To keep history across runs (problems tracked from run to run, pull-request verdicts against the base branch, scenarios loaded by name), run the optional API. It is a JSON API with PostgreSQL behind it and no web UI.
-
-```bash
-docker compose up --build    # API on http://127.0.0.1:3000, with PostgreSQL 16
-```
-
-Create a project and an ingest token, then stream a run into it:
-
-```bash
-API=http://127.0.0.1:3000
-PID=$(curl -s -XPOST $API/api/projects -H 'content-type: application/json' -d '{"name":"checkout"}' | jq -r .id)
-export PAYCHAOS_TOKEN=$(curl -s -XPOST $API/api/projects/$PID/tokens -H 'content-type: application/json' -d '{"label":"laptop"}' | jq -r .token)
-
-paychaos -upstream mock -report-to $API -run-name "checkout v2"
-REPORT_TO=$API make demo                       # or stream the three demo runs
-```
-
-Everything else is a `curl` away (add `-H "Authorization: Bearer $ADMIN_TOKEN"` if you set one):
-
-| What | Request |
-|---|---|
-| Runs, newest first | `GET /api/projects/$PID/runs` |
-| Problems across runs (new, open, fixed, regressed) | `GET /api/projects/$PID/issues?status=all` |
-| Health of the latest run | `GET /api/projects/$PID/health` |
-| Ignore a problem, with a reason | `PATCH /api/issues/$ISSUE` with `{"ignored": true, "reason": "..."}` |
-| A run's findings / verdict | `GET /api/runs/$RUN/findings`, `GET /api/runs/$RUN/verdict` |
-| Re-export a stored run | `GET /api/runs/$RUN/export?format=json\|junit\|markdown` |
-| Compare two runs | `GET /api/compare?base=$A&current=$B` |
-| Save a scenario for `-scenario NAME` | `POST /api/projects/$PID/scenarios` with `{"name": "...", "config": {...}}` |
-| Revoke a token | `DELETE /api/tokens/$TOKEN_ID` |
-
-Compose publishes the port on `127.0.0.1` only. Before you expose the API anywhere else, protect it with a token:
-
-```bash
-ADMIN_TOKEN=$(openssl rand -hex 24) ALLOW_OPEN_API=false docker compose up --build
-```
-
-Without Docker: start PostgreSQL 16, then `cd api && npm ci && DATABASE_URL=postgres://... npm run dev` (runs migrations on start).
-
-If the API is unreachable during a run, events are saved to `paychaos-spill-<run>.ndjson`. The next run with `-report-to` uploads finished files before it starts; `paychaos upload-spill -report-to URL [FILE...]` does it by hand. Sending a file twice stores nothing twice.
-
 ## Running it in CI
-
-### With the API: `paychaos ci`
-
-```bash
-PAYCHAOS_TOKEN=pct_... GITHUB_TOKEN=... \
-  paychaos ci -upstream mock -scenario checkout-strict -seed 7 -report-to https://paychaos.example -- make integration-test
-```
-
-- Reads the branch, commit, pull request and base branch from GitHub Actions or GitLab CI.
-- Runs the command after `--` with `PAYCHAOS_PROXY_URL` set to the proxy. Its own exit status does not decide the result, since injected faults often fail tests on purpose.
-- Prints the **verdict**: this run compared with the latest finished run on the base branch. Problems are *new*, *fixed*, *still open* or *not retested*, with money newly at risk per currency.
-- Appends the verdict to `$GITHUB_STEP_SUMMARY` (or `-markdown FILE`) and, on a GitHub pull request, keeps **one** comment up to date using the job's own `GITHUB_TOKEN` (`pull-requests: write`). `-pr-comment=false` turns it off.
-- `-fail-on` decides the exit status: `new-high` (default with `ci`), `new-any`, `high` or `none`. If the verdict cannot be fetched, the `new-*` policies fall back to `high` rather than pass silently.
-
-[`examples/ci/github-actions.yml`](examples/ci/github-actions.yml) and [`examples/ci/gitlab-ci.yml`](examples/ci/gitlab-ci.yml) are complete pipelines.
-
-### With files only
 
 Run your integration tests through `paychaos`, once on the base branch and once on the pull request, with the same seed and scenario. Then fail only on findings the pull request introduced:
 
 ```bash
-paychaos -upstream mock -config paychaos.json -report current.json -fail-on-high=false \
-  -junit paychaos-junit.xml -markdown "$GITHUB_STEP_SUMMARY" &
-# ...run your tests against http://127.0.0.1:8080, then stop paychaos with SIGINT...
+paychaos -upstream mock -config paychaos.json -report current.json -fail-on none \
+  -junit paychaos-junit.xml -markdown "$GITHUB_STEP_SUMMARY" -- make integration-test
 paychaos compare -fail-on medium baseline.json current.json
 ```
 
 - `-junit FILE` writes one failing test case per finding, with the amount at risk, so findings show up next to your normal test results.
+- The command after `--` runs with `PAYCHAOS_PROXY_URL` pointing at the proxy, and paychaos stops when it exits. Its own exit status doesn't decide the result, since injected faults often fail tests on purpose: the findings do.
 - `-markdown FILE` appends a summary table to the file, which suits `$GITHUB_STEP_SUMMARY`.
 - `paychaos compare` groups findings by code, severity and path and counts them, because request numbers and resource ids differ between runs. Use the same seed, scenario and workload for both runs.
 
-[`examples/ci/github-actions-files-only.yml`](examples/ci/github-actions-files-only.yml) is a complete GitHub Actions workflow that builds the baseline on the base branch and compares the pull request against it.
+[`examples/ci/github-actions.yml`](examples/ci/github-actions.yml) is a complete GitHub Actions workflow that builds the baseline on the base branch and compares the pull request against it.
 
 ## Safety
 
 - **Live money is refused.** Access tokens don't say whether they are sandbox or live, so the guard is a host allowlist. The engine starts only if the upstream is `api-m.sandbox.paypal.com`, `api.sandbox.paypal.com`, the built-in mock, or a host you name with `-allow-upstream`. Anything else fails at startup, before any traffic.
-- **Secrets stay in the engine.** The client secret in the `/v1/oauth2/token` call is never logged, audited, stored or sent to the API. `Authorization` headers are never sent to the API either. Accounts are told apart by a short hash.
-- **Ingest tokens** are stored as SHA-256 hashes and shown once, when created.
-- **Local by default.** The proxy and the API bind to `127.0.0.1`. The API refuses to start unauthenticated on any other address unless `ADMIN_TOKEN` (16 or more characters) is set, or `ALLOW_OPEN_API=true` says the port is only reachable locally.
-- **Failed logins are rate-limited:** 20 failures a minute per client address, then `429` for the rest of the minute. Set `TRUST_PROXY=true` behind a reverse proxy.
-- **Strict headers:** a Content-Security-Policy of `default-src 'none'` (the API serves JSON only), plus `nosniff` and `no-referrer`. Server errors return a request id, never internals.
+- **Secrets stay in the engine.** The client secret in the `/v1/oauth2/token` call is never logged, audited or written to a report. Accounts are told apart by a short hash.
+- **Local by default.** The proxy, the webhook relay and the mock bind to `127.0.0.1`.
 
 ## Tech stack and layout
 
-| Part | Stack | Job |
-|---|---|---|
-| Engine | Go, standard library only | Fault proxy, retry auditor, webhook relay, PayPal-shaped mock |
-| API (optional) | Node 22, TypeScript, Fastify, zod, pg | JSON endpoints, validation, ingest, verdicts, live event stream |
-| Database | PostgreSQL 16 | Projects, tokens, scenarios, runs, requests, findings, webhook deliveries; hand-written SQL migrations, no ORM |
+One Go binary (Go 1.24, standard library only, no third-party dependencies): fault proxy, retry auditor, webhook relay, PayPal-shaped mock and reports. No database, server or web UI.
 
 ```text
-cmd/paychaos/       the CLI: proxy, relay, mock, scenario tools, compare, ci, verify-sandbox, upload-spill
+cmd/paychaos/       the CLI: proxy, relay, mock, scenario tools, compare, verify-sandbox
 internal/chaos/     rule engine, seeded random streams, scenario loading
 internal/proxy/     reverse proxy, sandbox allowlist, fault injection, connection reset
 internal/audit/     operation grouping and retry-safety findings
 internal/money/     amounts from PayPal request and response bodies
 internal/webhook/   duplicating, delaying, reordering relay
 internal/mock/      small PayPal-shaped API with PayPal-Request-Id semantics
-internal/ingest/    streaming events to the API: bounded queue, numbered batches, spill file
 internal/report/    JSON, terminal, JUnit and Markdown reports; report comparison
-api/                Fastify API, SQL migrations, tests against a real PostgreSQL
 examples/           naive, rotating-id and safe clients; scenarios; CI workflows
 docs/               roadmap, architecture decisions, QA report
-load/               k6 load test
-scripts/            demo, end-to-end checks, coverage gate, GIF renderer
+scripts/            demo, coverage gate, GIF renderer
 ```
 
 <details>
@@ -318,19 +240,6 @@ scripts/            demo, end-to-end checks, coverage gate, GIF renderer
 - **Evidence, not guesses.** The proxy reads the created resource's id from each response, so a finding names both refund ids instead of saying a duplicate "probably" happened.
 - **Reproducible.** The seeded generator draws for every matching rule whether or not it fires, and findings are sorted deterministically, so two runs with the same seed and request order print identical summaries.
 
-**Engine to API**
-
-- **Retry-safe ingest.** Events go in numbered batches; `(run_id, seq)` is a primary key and inserts use `ON CONFLICT DO NOTHING`, so a batch sent twice is stored once. The run is created with an idempotent `PUT` keyed by a UUID the engine generates.
-- **The proxy never waits on the API.** Events go into a bounded queue (10,000). A background sender batches them (200 events or 500 ms) and retries with capped backoff. When the queue is full, events go to a local NDJSON spill file. A slow or missing API can't change fault timing.
-- **Provisional, then final.** Some findings can only be decided once traffic stops, so streamed findings are marked provisional and the finish message swaps in the final list in one transaction.
-
-**API and database**
-
-- **Any API instance can serve any live stream.** Ingest calls `pg_notify` inside its transaction, and each instance keeps one `LISTEN` connection that pushes Server-Sent Events. No sticky sessions.
-- **Keyset pagination.** Run lists use `WHERE (started_at, id) < ($1, $2)` with a matching index, which stays fast at any depth where `OFFSET` doesn't. The cursor carries Postgres's microsecond timestamp text, because a JavaScript `Date` would truncate it.
-- **One insert per table per batch,** using `unnest(...)` and `jsonb_to_recordset(...)`.
-- **Seeds are `numeric(20,0)`,** because a Go `uint64` doesn't fit in `bigint`, and they are returned as strings so JavaScript doesn't round them.
-
 More in [docs/ARCHITECTURE-DECISIONS.md](docs/ARCHITECTURE-DECISIONS.md).
 
 </details>
@@ -340,27 +249,10 @@ More in [docs/ARCHITECTURE-DECISIONS.md](docs/ARCHITECTURE-DECISIONS.md).
 | Suite | Command | Covers |
 |---|---|---|
 | Engine | `make vet test cover` | Go unit and end-to-end tests with the race detector; fails below 75% coverage |
-| API | `cd api && TEST_DATABASE_URL=postgres://... npm run test:coverage` | Tests against a real PostgreSQL; fails below 80% of lines |
-| Engine to API | `DATABASE_URL=... ./scripts/e2e.sh` | The demo clients streamed through the engine into the real API, then `paychaos ci` with a saved scenario, a baseline on `main` and two pull requests |
-| Load | `k6 run -e API=http://127.0.0.1:3000 load/ingest.js` | The ingest path under load |
+| Scenarios | `make validate` | Every bundled scenario parses and uses known faults |
+| Demo | `make demo` | The three example clients end to end against the mock |
 
-CI runs these, plus a Docker build that checks the container refuses an unsafe configuration and serves correctly with a token.
-
-<details>
-<summary><b>Load test result</b></summary>
-
-Measured on 10 November 2026 with k6 v1.4.2 (`VUS=20 DURATION=1m`, batches of 200 request events, every tenth batch resent): one API instance and PostgreSQL 16 with default settings, on the same 4-vCPU, 15 GB Linux machine as the load generator.
-
-| Metric | Result |
-|---|---|
-| Batches stored | 10,380 in 60 s (173 batches/s, about 34,500 events/s) |
-| Batch latency | median 98.9 ms, p95 143.9 ms, max 410 ms |
-| Failed requests | 0 of 11,431 |
-| Resent batches recognised as duplicates | 1,029 of 1,029 |
-
-One engine sends at most one batch every 500 ms. These numbers come from a shared machine, so treat them as a floor, not a benchmark.
-
-</details>
+CI runs all of these, plus `staticcheck`, on every push to `main` and every pull request.
 
 ## Limitations
 
@@ -370,7 +262,6 @@ One engine sends at most one batch every 500 ms. These numbers come from a share
 - Without `operation_id`, two genuine identical purchases in a row can look like a retry if the first one hit a fault, and retries that change the body are missed.
 - The proxy sees requests, not your database, so `COMMITTED_BUT_REPORTED_AS_FAILED` can't tell whether your app reconciled later through webhooks.
 - An operation idle longer than `-settle-after` (default 30 minutes) is judged and released, so a retry that arrives later than that counts as a new operation.
-- The API has no user accounts: one admin token protects it. It's a team tool for a trusted network, not a multi-tenant service.
 
 ## In progress
 

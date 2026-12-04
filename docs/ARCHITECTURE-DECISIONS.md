@@ -1,6 +1,6 @@
 # Architecture decisions
 
-> **4 December 2026:** the React dashboard has been removed and paychaos is now terminal-only (Go CLI, plus an optional JSON API for run history). Mentions of the dashboard below describe the November 2026 state and are kept as a record.
+> **4 December 2026:** paychaos is now a terminal-only Go tool. The React dashboard, the TypeScript API, PostgreSQL, Docker and the k6 load test have been removed. Mentions of them below describe the November 2026 state and are kept as a record.
 
 Short records of the decisions made in the November 2026 production review. Earlier design decisions (truncation keeps the real status, idempotent ingest, keyset pagination, LISTEN/NOTIFY fan-out) are in the README's Design decisions section.
 
@@ -107,3 +107,9 @@ Short records of the decisions made in the November 2026 production review. Earl
 **Why.** The owner wants paychaos to be a terminal tool. Everything the dashboard showed is in the terminal summary, the report files, or one `curl` against the API.
 
 **Kept.** The API and PostgreSQL stay optional: they hold run history, which `paychaos ci` verdicts, problems across runs, `-scenario NAME` and `upload-spill` need.
+
+## ADR-16 · Go only: remove the API and database (4 December 2026)
+
+**Decision.** Delete the TypeScript API (`api/`), PostgreSQL, the Docker image and Compose file, the k6 load test and `internal/ingest`. The CLI loses what only worked with the API: `-report-to`, `-token`, `-run-name`, `-scenario NAME`, `paychaos ci`, `paychaos upload-spill`, and the `new-high` / `new-any` values of `-fail-on` (`high` and `none` remain). This supersedes the "Kept" part of ADR-15.
+
+**Why.** The owner wants a pure terminal tool with nothing to host. Comparing a pull request with its base branch still works without stored history: run both, then `paychaos compare` the two JSON reports (see `examples/ci/github-actions.yml`). Running the tests as the command after `--` replaces the background-and-SIGINT dance.
