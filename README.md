@@ -105,16 +105,37 @@ make demo
 | `rotating-id-client` | A new id on every attempt | 13 paid, 4 refunds | **24 orders**, 19 captures, **5 refunds** | 5 high, 8 medium (124.08 USD at risk) |
 | `safe-client` | One UUID per step, reused on retries; backoff; GET after `422` | 20 paid, 7 refunds | 20 orders, 20 captures, 7 refunds | None |
 
-The first two clients' own logs can't show you any of this. They created four extra orders and one extra refund. PayPal also holds 19 captures while they report only 13 checkouts paid: seven of their retried captures got `422 ORDER_ALREADY_CAPTURED`, and they logged that as a failure instead of reading the order.
+All three clients face exactly the same faults (13 lost responses, 5 rate limits, 1 expired token), so the only difference is how each one retries. The first two clients' own logs can't show you any of this. They created four extra orders and one extra refund. PayPal also holds 19 captures while they report only 13 checkouts paid: for six checkouts, a retried capture got `422 ORDER_ALREADY_CAPTURED` (seven such retries in all) and the client logged a failure instead of reading the order.
 
-A finding in the terminal looks like this:
+<details>
+<summary><b>Findings by type</b> (from the demo reports)</summary>
+
+| Finding | Severity | `naive-client` | `rotating-id-client` | `safe-client` |
+|---|---|---|---|---|
+| `UNSAFE_RETRY_AFTER_LOST_RESPONSE` (4 duplicate orders, 1 duplicate refund) | HIGH | 5 | 5 | 0 |
+| `ALREADY_CAPTURED_NOT_RECONCILED` | MEDIUM | 7 | 7 | 0 |
+| `MISSING_REQUEST_ID` | MEDIUM | 3 | 0 | 0 |
+| `COMMITTED_BUT_REPORTED_AS_FAILED` | MEDIUM | 1 | 1 | 0 |
+| `TOKEN_NOT_REFRESHED` | MEDIUM | 1 | 0 | 0 |
+| `RETRY_WITHOUT_BACKOFF` | LOW | 5 | 0 | 0 |
+| **Money at risk** | | **124.08 USD** | **124.08 USD** | **none** |
+
+`rotating-id-client` does send a `PayPal-Request-Id` and waits between attempts, so it avoids the missing-id and backoff findings. It still makes every duplicate, because a new id on each retry tells PayPal it is a new request.
+
+</details>
+
+A finding in the terminal looks like this (resource ids change on every run):
 
 ```text
 [HIGH] UNSAFE_RETRY_AFTER_LOST_RESPONSE (3.00 USD at risk)
     request #4 succeeded upstream but its response was lost; retry #5 used no PayPal-Request-Id
-    on either attempt and also succeeded, so 33YNCVMBNGANM62AB and GSZTBDMGYGPKLS8IY were both
+    on either attempt and also succeeded, so 11ESSHZNPAV9OX2RJ and B6QBRH652O7820FVY were both
     created for one operation (duplicate refund)
 ```
+
+In `safe-client`'s report the same lost refund looks different: the retry carries the same `PayPal-Request-Id`, and PayPal answers with the refund it already made (the same id, `FGTY7M9LVIPV1HZ7F`, on both attempts), so nothing is flagged.
+
+`make demo` also writes one full report per client (`paychaos-report-naive.json`, `paychaos-report-rotating-id.json`, `paychaos-report-safe.json`; a normal run writes `paychaos-report.json`). Each holds every finding with its severity, amount at risk and resource ids, every request with the fault applied to it and whether PayPal committed it, a count of the faults applied, and the total money at risk per currency.
 
 ## Use it with your app
 
