@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/audit"
+	"github.com/shangai2405/paychao/internal/audit"
 )
 
 type fakeAPI struct {

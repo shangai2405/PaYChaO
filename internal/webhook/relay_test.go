@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/shangai2405/paychaos/internal/chaos"
+	"github.com/shangai2405/paychao/internal/chaos"
 )
 
 type target struct {

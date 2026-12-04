@@ -1,5 +1,7 @@
 # Architecture decisions
 
+> **4 December 2026:** the React dashboard has been removed and paychaos is now terminal-only (Go CLI, plus an optional JSON API for run history). Mentions of the dashboard below describe the November 2026 state and are kept as a record.
+
 Short records of the decisions made in the November 2026 production review. Earlier design decisions (truncation keeps the real status, idempotent ingest, keyset pagination, LISTEN/NOTIFY fan-out) are in the README's Design decisions section.
 
 ## ADR-1 · Keep the stack
@@ -97,3 +99,11 @@ Short records of the decisions made in the November 2026 production review. Earl
 **Decision.** A spill file starts with a header line (run id and run metadata) and ends with a finish line (final findings) when the run ended. Upload replays them through the normal idempotent ingest endpoints with batch numbers from a reserved range (1,000,000+), skips provisional findings when a finish line exists, and deletes the file only after the API stored everything. The engine uploads finished files (or files idle for 10 minutes) at start; `paychaos upload-spill` does it by hand.
 
 **Why.** A file that needs the original process's memory to be understood cannot be recovered later. Reusing the ingest endpoints means no new server code path and the same deduplication, so resending is harmless. Files from older versions (no header) are refused and kept, never guessed at.
+
+## ADR-15 · Remove the web UI (4 December 2026)
+
+**Decision.** Delete the React dashboard (`web/`), its browser tests, screenshots, the Docker build stage and the CI job. The API stops serving static files and answers JSON 404 for anything outside `/api/`; its Content-Security-Policy becomes `default-src 'none'`. `ALLOW_OPEN_DASHBOARD` is renamed `ALLOW_OPEN_API` (the old name is still read). The CLI's `-dashboard-url` flag is gone, and the pull-request comment names the run id instead of linking to a dashboard page.
+
+**Why.** The owner wants paychaos to be a terminal tool. Everything the dashboard showed is in the terminal summary, the report files, or one `curl` against the API.
+
+**Kept.** The API and PostgreSQL stay optional: they hold run history, which `paychaos ci` verdicts, problems across runs, `-scenario NAME` and `upload-spill` need.

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shangai2405/paychaos/internal/audit"
+	"github.com/shangai2405/paychao/internal/audit"
 )
 
 func finding(code string, sev audit.Severity, path string) audit.Finding {

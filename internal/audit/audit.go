@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/chaos"
-	"github.com/shangai2405/paychaos/internal/money"
+	"github.com/shangai2405/paychao/internal/chaos"
+	"github.com/shangai2405/paychao/internal/money"
 )
 
 // RequestIDHeader is the header PayPal reads for idempotency on POST calls.

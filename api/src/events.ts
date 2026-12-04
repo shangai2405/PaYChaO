@@ -16,10 +16,10 @@ export interface RunEvent {
 /**
  * EventHub holds one dedicated connection per API instance that LISTENs on
  * the channel and fans each notification out to that instance's SSE clients.
- * Ingest can land on any instance and any instance can serve any browser, so
+ * Ingest can land on any instance and any instance can serve any SSE client, so
  * no sticky sessions are needed. If the connection drops it reconnects with
- * backoff; browsers keep their SSE streams and miss only what was sent while
- * it was down (the dashboard refetches on reconnect).
+ * backoff; SSE clients keep their streams and miss only what was sent while
+ * it was down.
  */
 export class EventHub extends EventEmitter {
   private client: pg.Client | null = null;

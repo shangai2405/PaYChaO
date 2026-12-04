@@ -5,7 +5,7 @@
 //   - The proxy path never waits on the API. Enqueue never blocks: events go
 //     into a bounded in-memory queue, and once the queue is full they are
 //     appended to a local NDJSON spill file instead. A slow or absent
-//     dashboard cannot change fault timing.
+//     API cannot change fault timing.
 //   - Ingest is retry-safe. Events are sent in numbered batches; the API
 //     stores (run_id, seq) uniquely and ignores a batch it already has, so a
 //     batch whose response was lost can be sent again. The run itself is
@@ -30,8 +30,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/audit"
-	"github.com/shangai2405/paychaos/internal/webhook"
+	"github.com/shangai2405/paychao/internal/audit"
+	"github.com/shangai2405/paychao/internal/webhook"
 )
 
 // Event is one item in a batch. Exactly one payload field is set.

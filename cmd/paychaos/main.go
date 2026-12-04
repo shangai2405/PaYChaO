@@ -32,13 +32,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/audit"
-	"github.com/shangai2405/paychaos/internal/chaos"
-	"github.com/shangai2405/paychaos/internal/ingest"
-	"github.com/shangai2405/paychaos/internal/mock"
-	"github.com/shangai2405/paychaos/internal/proxy"
-	"github.com/shangai2405/paychaos/internal/report"
-	"github.com/shangai2405/paychaos/internal/webhook"
+	"github.com/shangai2405/paychao/internal/audit"
+	"github.com/shangai2405/paychao/internal/chaos"
+	"github.com/shangai2405/paychao/internal/ingest"
+	"github.com/shangai2405/paychao/internal/mock"
+	"github.com/shangai2405/paychao/internal/proxy"
+	"github.com/shangai2405/paychao/internal/report"
+	"github.com/shangai2405/paychao/internal/webhook"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -105,16 +105,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	failOnHigh := fs.Bool("fail-on-high", true, "exit with status 2 if any HIGH finding was detected (for CI)")
 	reportTo := fs.String("report-to", "", "paychaos API base URL to stream this run to, e.g. http://127.0.0.1:3000")
 	token := fs.String("token", "", "project ingest token for -report-to (default $PAYCHAOS_TOKEN)")
-	runName := fs.String("run-name", "", "label for this run in the dashboard")
+	runName := fs.String("run-name", "", "label for this run in the API")
 	mockDelay := fs.Duration("mock-exec-delay", 0, "with -upstream mock: how long each POST executes (same-id retries meanwhile collide)")
 	mockErrEvery := fs.Int("mock-server-error-every", 0, "with -upstream mock: every Nth POST returns 500 after creating the resource")
 	mockTTL := fs.Duration("mock-request-id-ttl", 0, "with -upstream mock: forget PayPal-Request-Id values after this long, to test late retries")
 	settleAfter := fs.Duration("settle-after", 30*time.Minute, "judge and release operations idle this long, to bound memory on long runs (0 = keep every request until exit)")
-	scenarioName := fs.String("scenario", "", "load a scenario saved in the dashboard by name (needs -report-to and a token); instead of -config")
+	scenarioName := fs.String("scenario", "", "load a scenario saved in the API by name (needs -report-to and a token); instead of -config")
 	ciMode := fs.Bool("ci", false, "read pull-request details from GitHub Actions or GitLab CI, then print the verdict against the base branch and comment on the pull request (set by `paychaos ci`)")
 	failOn := fs.String("fail-on", "", "exit 2 when: high (any HIGH finding), new-high (a HIGH problem the base branch did not have), new-any, or none. Default: new-high with -ci, otherwise high")
 	prComment := fs.Bool("pr-comment", true, "with -ci on GitHub: create or update one pull-request comment with the verdict (needs $GITHUB_TOKEN with pull-requests: write)")
-	dashboardURL := fs.String("dashboard-url", "", "public dashboard URL for links in the verdict (default: -report-to)")
 	mockProfile := fs.String("mock-profile", "", "with -upstream mock: a provider profile from `paychaos verify-sandbox`, so the mock answers like the measured sandbox")
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -141,7 +140,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		policy = failNewHigh
 	}
 	if policy.needsVerdict() && *reportTo == "" {
-		log.Warn("-fail-on " + string(policy) + " compares with earlier runs in the dashboard and needs -report-to; failing on any HIGH finding instead")
+		log.Warn("-fail-on " + string(policy) + " compares with earlier runs stored in the API and needs -report-to; failing on any HIGH finding instead")
 	}
 
 	tok := *token
@@ -164,7 +163,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	case *scenarioName != "":
 		if *reportTo == "" || tok == "" {
-			log.Error("-scenario loads from the dashboard: it needs -report-to and -token (or $PAYCHAOS_TOKEN)")
+			log.Error("-scenario loads from the API: it needs -report-to and -token (or $PAYCHAOS_TOKEN)")
 			return 1
 		}
 		var err error
@@ -176,7 +175,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			log.Error("invalid scenario", "err", err)
 			return 1
 		}
-		log.Info("loaded scenario from the dashboard", "name", scen.Name, "version", scen.Version)
+		log.Info("loaded scenario from the API", "name", scen.Name, "version", scen.Version)
 	}
 	if *seed >= 0 {
 		cfg.Seed = uint64(*seed)
@@ -383,7 +382,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	var verdict *ingest.Verdict
 	if streamer != nil && finished && (*ciMode || policy.needsVerdict()) {
-		verdict = reportVerdict(ctx, verdictArgs{opts: ingestOpts, runID: streamer.RunID(), ci: ci, dashboard: *dashboardURL,
+		verdict = reportVerdict(ctx, verdictArgs{opts: ingestOpts, runID: streamer.RunID(), ci: ci,
 			mdPath: *mdPath, prComment: *prComment && *ciMode}, stdout, log)
 	}
 	if policy.fails(rep.HasHigh(), verdict) {
@@ -396,7 +395,6 @@ type verdictArgs struct {
 	opts      ingest.Options
 	runID     string
 	ci        *ingest.CI
-	dashboard string
 	mdPath    string
 	prComment bool
 }
@@ -409,15 +407,10 @@ func reportVerdict(ctx context.Context, a verdictArgs, stdout io.Writer, log *sl
 	defer cancel()
 	v, err := ingest.FetchVerdict(vctx, a.opts.BaseURL, a.opts.Token, a.runID)
 	if err != nil {
-		log.Warn("could not get the verdict from the dashboard", "err", err)
+		log.Warn("could not get the verdict from the API", "err", err)
 		return nil
 	}
-	base := a.dashboard
-	if base == "" {
-		base = a.opts.BaseURL
-	}
-	runURL := strings.TrimSuffix(base, "/") + "/runs/" + a.runID
-	body := commentBody(v, runURL, a.ci)
+	body := commentBody(v, a.runID, a.ci)
 	visible := strings.TrimPrefix(body, commentMarker+"\n")
 	fmt.Fprintf(stdout, "\n%s\n", strings.TrimSpace(visible))
 	summary := a.mdPath

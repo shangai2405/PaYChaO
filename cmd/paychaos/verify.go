@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/mock"
-	"github.com/shangai2405/paychaos/internal/proxy"
+	"github.com/shangai2405/paychao/internal/mock"
+	"github.com/shangai2405/paychao/internal/proxy"
 )
 
 // sandboxClient talks to the PayPal sandbox (or the mock) directly, without

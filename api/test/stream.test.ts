@@ -56,7 +56,7 @@ describe('live stream', () => {
 });
 
 describe('admin token', () => {
-  it('protects dashboard routes but not ingest or health', async () => {
+  it('protects read and admin routes but not ingest or health', async () => {
     const guarded = await setup({ adminToken: 'let-me-in' });
     try {
       expect((await json(guarded.app, 'GET', '/api/projects')).status).toBe(401);

@@ -13,8 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/shangai2405/paychaos/internal/chaos"
-	"github.com/shangai2405/paychaos/internal/ingest"
+	"github.com/shangai2405/paychao/internal/chaos"
+	"github.com/shangai2405/paychao/internal/ingest"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -154,9 +154,9 @@ func TestGitHubCommentCreatesThenUpdates(t *testing.T) {
 }
 
 func TestCommentBody(t *testing.T) {
-	b := commentBody(ingest.Verdict{Markdown: "### paychaos verdict\n\nok\n"}, "https://dash/runs/r1", &ingest.CI{URL: "https://ci/1"})
+	b := commentBody(ingest.Verdict{Markdown: "### paychaos verdict\n\nok\n"}, "r1", &ingest.CI{URL: "https://ci/1"})
 	if !strings.HasPrefix(b, commentMarker+"\n### paychaos verdict") ||
-		!strings.Contains(b, "[Open this run in paychaos](https://dash/runs/r1) · [CI job](https://ci/1)") {
+		!strings.Contains(b, "paychaos run `r1` · [CI job](https://ci/1)") {
 		t.Fatalf("%s", b)
 	}
 }
@@ -246,7 +246,7 @@ func TestCIRunUsesVerdictAndComments(t *testing.T) {
 		api.mu.Unlock()
 		var out, errOut bytes.Buffer
 		args := append([]string{"ci", "-listen", "127.0.0.1:0", "-upstream", "mock", "-scenario", "nightly",
-			"-report-to", apiSrv.URL, "-token", "pct_x", "-report", filepath.Join(dir, "r.json"), "-dashboard-url", "https://dash.example"},
+			"-report-to", apiSrv.URL, "-token", "pct_x", "-report", filepath.Join(dir, "r.json")},
 			helperCommand()...)
 		code := cli(context.Background(), args, &out, &errOut)
 		return code, out.String() + errOut.String()
@@ -282,7 +282,7 @@ func TestCIRunUsesVerdictAndComments(t *testing.T) {
 		t.Fatalf("want one comment, got %d", len(gh.comments))
 	}
 	body := gh.comments[0]["body"].(string)
-	if !strings.HasPrefix(body, commentMarker) || !strings.Contains(body, "1 new problem") || !strings.Contains(body, "https://dash.example/runs/") {
+	if !strings.HasPrefix(body, commentMarker) || !strings.Contains(body, "1 new problem") || !strings.Contains(body, "paychaos run `") {
 		t.Fatalf("comment: %s", body)
 	}
 	if s, _ := os.ReadFile(summary); !bytes.Contains(s, []byte("1 new problem")) || bytes.Contains(s, []byte(commentMarker)) {
@@ -311,7 +311,7 @@ func TestScenarioByNameErrors(t *testing.T) {
 	}
 }
 
-// Without the dashboard, the command after -- still runs and HIGH findings
+// Without the API, the command after -- still runs and HIGH findings
 // still fail the job, whatever the command's own exit status.
 func TestCommandAfterDashes(t *testing.T) {
 	t.Setenv("PAYCHAOS_HELPER", "1")

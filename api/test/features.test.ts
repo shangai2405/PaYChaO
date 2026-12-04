@@ -256,7 +256,7 @@ describe('pull-request verdict', () => {
     expect(run.body).toMatchObject({ ci_provider: 'github', repo: 'acme/shop', branch: 'feature', commit_sha: 'abc123', pr_number: 9, base_branch: 'main', ci_url: 'https://ci.example/run/1' });
   });
 
-  it('accepts only http(s) CI links, since the dashboard renders them', async () => {
+  it('accepts only http(s) CI links, since they are shown as links', async () => {
     const { token } = await projectWithToken(ctx.app, 'ci-url');
     const res = await json(ctx.app, 'PUT', `/api/ingest/runs/${randomUUID()}`, runMeta({ ci: { provider: 'github', url: 'javascript:alert(1)' } }), token);
     expect(res.status).toBe(400);

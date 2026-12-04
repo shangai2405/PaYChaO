@@ -30,7 +30,7 @@ export async function projectForToken(pool: pg.Pool, req: FastifyRequest): Promi
   const token = bearer(req);
   if (!token) throw new HttpError(401, 'missing bearer token');
   // One round trip: resolve the token and, at most once a minute, stamp
-  // last_used_at so the dashboard can show which tokens are still in use.
+  // last_used_at so the API can show which tokens are still in use.
   const { rows } = await pool.query<{ project_id: string }>(
     `WITH t AS (
        SELECT id, project_id, last_used_at FROM ingest_tokens WHERE token_hash = $1 AND revoked_at IS NULL
@@ -47,9 +47,9 @@ export async function projectForToken(pool: pg.Pool, req: FastifyRequest): Promi
 }
 
 /**
- * Optional protection for the dashboard API. When ADMIN_TOKEN is set, every
- * non-ingest route needs `Authorization: Bearer <ADMIN_TOKEN>` (or, for the
- * browser's EventSource, which cannot set headers, `?access_token=`).
+ * Optional protection for the read and admin API. When ADMIN_TOKEN is set, every
+ * non-ingest route needs `Authorization: Bearer <ADMIN_TOKEN>` (or, for an
+ * EventSource client, which cannot set headers, `?access_token=`).
  */
 export function checkAdmin(req: FastifyRequest, adminToken: string | undefined): void {
   if (!adminToken) return;

@@ -1,17 +1,17 @@
-# Pull-request check with a paychaos dashboard. Each run is compared with the
+# Pull-request check with the paychaos API (no UI). Each run is compared with the
 # latest run on the base branch, so a pull request fails only on payment-safety
 # problems it introduces, and one comment on the pull request shows the verdict
 # (updated on every push, never duplicated).
 #
 # Setup, once:
-#   1. In the dashboard, create a project, an ingest token and (optionally) a
-#      scenario, e.g. "checkout-strict".
+#   1. With curl against the API (see README "Run history"), create a project,
+#      an ingest token and (optionally) a scenario, e.g. "checkout-strict".
 #   2. Repository secret PAYCHAOS_TOKEN = the ingest token;
-#      repository variable PAYCHAOS_API = the dashboard URL.
+#      repository variable PAYCHAOS_API = the API base URL.
 #   3. Your tests read the PayPal API base URL from PAYCHAOS_PROXY_URL (paychaos
 #      sets it for the command after --), or point them at http://127.0.0.1:8080.
 #
-# The push to main keeps the baseline fresh; problem status in the dashboard
+# The push to main keeps the baseline fresh; problem status in the API
 # moves only with runs on the default branch.
 name: paychaos
 
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
-      - run: go install github.com/shangai2405/paychaos/cmd/paychaos@latest
+      - run: go install github.com/shangai2405/paychao/cmd/paychaos@latest
 
       - name: payment-safety check
         env:

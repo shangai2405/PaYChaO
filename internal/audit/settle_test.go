@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/chaos"
+	"github.com/shangai2405/paychao/internal/chaos"
 )
 
 // Idle operations are judged with the same rules as at the end of the run,

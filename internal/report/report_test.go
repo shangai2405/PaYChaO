@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shangai2405/paychaos/internal/audit"
-	"github.com/shangai2405/paychaos/internal/chaos"
+	"github.com/shangai2405/paychao/internal/audit"
+	"github.com/shangai2405/paychao/internal/chaos"
 )
 
 func sampleAuditor() *audit.Auditor {

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/chaos"
+	"github.com/shangai2405/paychao/internal/chaos"
 )
 
 func newClocked(minBackoff time.Duration) (*Auditor, *time.Time) {

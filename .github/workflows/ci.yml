@@ -51,22 +51,6 @@ jobs:
       - name: tests with coverage (fails below 80% of lines)
         run: npm run test:coverage
 
-  web:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
-
   # The engine streaming a real run into the real API and database.
   end-to-end:
     needs: [engine, api]
@@ -93,19 +77,11 @@ jobs:
       - run: ./scripts/e2e.sh
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/paychaos
-      - run: npm ci
-        working-directory: web
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
-      - name: browser tests (desktop workflows; desktop, tablet and phone layouts)
-        run: ./scripts/ui-e2e.sh
-        env:
-          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/paychaos
 
   # The production image builds, refuses an unsafe configuration, and serves
-  # the dashboard and API against a real database.
+  # the API against a real database.
   docker:
-    needs: [api, web]
+    needs: [api]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -119,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t paychaos:ci .
-      - name: refuses an open dashboard on a public address
+      - name: refuses an unauthenticated API on a public address
         run: |
           if docker run --rm --network host -e DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/paychaos -e PORT=3300 paychaos:ci; then
             echo "expected the API to refuse to start"; exit 1
@@ -131,5 +107,5 @@ jobs:
           for _ in $(seq 1 50); do curl -sf http://127.0.0.1:3300/api/health && break; sleep 0.3; done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3300/api/projects)" = 401
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer ci-admin-token-0123456789' http://127.0.0.1:3300/api/projects)" = 200
-          curl -sf http://127.0.0.1:3300/ | grep -q '<div id="root">'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3300/)" = 404
           docker rm -f pc

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/ingest"
+	"github.com/shangai2405/paychao/internal/ingest"
 )
 
 // commentMarker identifies paychaos's pull-request comment, so each run
@@ -94,15 +94,15 @@ func detectCI(getenv func(string) string) *ingest.CI {
 	return nil
 }
 
-// commentBody is the pull-request comment: marker, verdict, links.
-func commentBody(v ingest.Verdict, runURL string, ci *ingest.CI) string {
+// commentBody is the pull-request comment: marker, verdict, run id, CI link.
+func commentBody(v ingest.Verdict, runID string, ci *ingest.CI) string {
 	var b strings.Builder
 	b.WriteString(commentMarker + "\n")
 	b.WriteString(strings.TrimSpace(v.Markdown))
 	b.WriteString("\n\n")
 	links := []string{}
-	if runURL != "" {
-		links = append(links, fmt.Sprintf("[Open this run in paychaos](%s)", runURL))
+	if runID != "" {
+		links = append(links, fmt.Sprintf("paychaos run `%s`", runID))
 	}
 	if ci != nil && ci.URL != "" {
 		links = append(links, fmt.Sprintf("[CI job](%s)", ci.URL))

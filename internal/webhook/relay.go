@@ -29,7 +29,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shangai2405/paychaos/internal/chaos"
+	"github.com/shangai2405/paychao/internal/chaos"
 )
 
 // Random is the subset of chaos.Engine the relay needs.

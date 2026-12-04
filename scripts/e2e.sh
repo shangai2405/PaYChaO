@@ -33,7 +33,7 @@ naive_money=$(echo "$runs" | python3 -c 'import json,sys; r=[r for r in json.loa
 statuses=$(curl -sf "$API/api/projects/$pid/issues?status=all" | python3 -c 'import json,sys; print(" ".join(sorted({i["status"] for i in json.load(sys.stdin)["issues"]})))')
 [ "$statuses" = "fixed" ] || { echo "after the safe run every problem should be fixed, got: $statuses"; exit 1; }
 
-# Pull-request flow: a scenario saved in the dashboard, loaded by name; a
+# Pull-request flow: a scenario saved through the API, loaded by name; a
 # clean run on main as the baseline; then two pull requests judged against it.
 curl -sf -XPOST "$API/api/projects/$pid/scenarios" -H 'content-type: application/json' \
   -d "{\"name\":\"lost-responses\",\"config\":$(cat examples/scenarios/lost-responses.json)}" >/dev/null

@@ -7,7 +7,7 @@ import (
 	"flag"
 	"fmt"
 
-	"github.com/shangai2405/paychaos/examples/internal/pp"
+	"github.com/shangai2405/paychao/examples/internal/pp"
 )
 
 func main() {
