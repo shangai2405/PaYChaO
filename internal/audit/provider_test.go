@@ -61,3 +61,21 @@ func TestStripeKeyLengthLimit(t *testing.T) {
 		t.Fatalf("got %d REQUEST_ID_TOO_LONG findings, want 1 (only the 256-character key)", n)
 	}
 }
+
+func TestStripeResourcePath(t *testing.T) {
+	if got := Stripe.ResourcePath("/v1/payment_intents/pi_1/capture"); got != "/v1/payment_intents/pi_1" {
+		t.Errorf("got %q", got)
+	}
+	if got := Stripe.ResourcePath("/v1/refunds"); got != "" {
+		t.Errorf("refund has no parent resource, got %q", got)
+	}
+	a := New(nil, 0).WithProvider(Stripe)
+	if a.Provider().Name != "stripe" {
+		t.Error("WithProvider not applied")
+	}
+	for op, want := range map[string]string{"create_refund": "refund", "capture_payment_intent": "capture", "create_payment_intent": "charge", "create_transfer": "transfer"} {
+		if got := duplicateWhat(op); got != want {
+			t.Errorf("duplicateWhat(%s) = %s, want %s", op, got, want)
+		}
+	}
+}

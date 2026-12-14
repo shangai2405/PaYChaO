@@ -167,3 +167,29 @@ func TestStripeHostAllowlist(t *testing.T) {
 		t.Error("a PayPal host accepted for the Stripe provider")
 	}
 }
+
+// A keyless retry of a capture whose response was lost gets Stripe's
+// payment_intent_unexpected_state; a client that never re-reads the intent
+// has a captured payment it believes failed.
+func TestStripeAlreadyCapturedNotReconciled(t *testing.T) {
+	h := newStripeHarness(t, chaos.Rule{Name: "drop-capture", Match: chaos.Match{Method: "POST", PathPrefix: "/v1/payment_intents/"},
+		Fault: chaos.FaultDropAfterCommit, Probability: 1, MaxHits: 1})
+	_, body, _ := stripePost(h.proxy.URL, "/v1/payment_intents", "sk_test_abc", "",
+		url.Values{"amount": {"700"}, "currency": {"gbp"}, "confirm": {"true"}, "capture_method": {"manual"}})
+	id := body[strings.Index(body, `"id":"`)+6:]
+	id = id[:strings.Index(id, `"`)]
+	_, _, _ = stripePost(h.proxy.URL, "/v1/payment_intents/"+id+"/capture", "sk_test_abc", "", url.Values{})
+	st, _, _ := stripePost(h.proxy.URL, "/v1/payment_intents/"+id+"/capture", "sk_test_abc", "", url.Values{})
+	if st != 400 {
+		t.Fatalf("retry status %d, want 400", st)
+	}
+	var found bool
+	for _, f := range h.auditor.Findings() {
+		if f.Code == audit.CodeAlreadyCaptured && strings.Contains(f.Message, "payment_intent_unexpected_state") && strings.Contains(f.Message, "GET /v1/payment_intents/"+id) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no %s finding: %+v", audit.CodeAlreadyCaptured, h.auditor.Findings())
+	}
+}
