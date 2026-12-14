@@ -14,13 +14,13 @@ jobs:
   chaos:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.24"
       - run: go install github.com/shangai2405/paychao/cmd/paychaos@latest
 
       - name: baseline (base branch)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.base_ref }}
       - run: |
@@ -28,7 +28,7 @@ jobs:
             -- sh -c 'PAYPAL_API_BASE=$PAYCHAOS_PROXY_URL make integration-test'
 
       - name: current (pull request)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - run: |
           paychaos -upstream mock -config paychaos.json -report current.json -fail-on none \
             -junit paychaos-junit.xml -markdown "$GITHUB_STEP_SUMMARY" \

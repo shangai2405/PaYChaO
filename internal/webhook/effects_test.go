@@ -71,9 +71,13 @@ func TestDeduplicatingHandlerIsClean(t *testing.T) {
 			t.Errorf("%s: applied %d skipped %d, want 1 and 1", s.EventID, s.Applied, s.Skipped)
 		}
 	}
-	// With instrumentation the generic "confirm it happened once" note is redundant.
-	if notes := Notes(r.Summaries()); len(notes) != 0 {
-		t.Errorf("unexpected notes: %v", notes)
+	// With instrumentation the generic "confirm it happened once" note is
+	// redundant. (Without a reorder window the two events are delivered
+	// concurrently, so a "arrived out of order" note may or may not appear.)
+	for _, n := range Notes(r.Summaries()) {
+		if strings.Contains(n, "confirm the side effect") || strings.Contains(n, "WEBHOOK_PROCESSED_TWICE") {
+			t.Errorf("unexpected note: %s", n)
+		}
 	}
 }
 
