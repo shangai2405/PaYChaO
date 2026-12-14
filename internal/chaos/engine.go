@@ -102,6 +102,10 @@ type WebhookRules struct {
 
 // Config is the full scenario file.
 type Config struct {
+	// Provider is the payment API under test: "paypal" (default) or "stripe".
+	// It picks the idempotency header, the audited operations, the upstream
+	// safety check and the default mutating paths.
+	Provider string       `json:"provider,omitempty"`
 	Seed     uint64       `json:"seed"`
 	Rules    []Rule       `json:"rules"`
 	Webhooks WebhookRules `json:"webhooks"`
@@ -134,6 +138,43 @@ type Config struct {
 var DefaultMutatingPaths = []string{
 	"/v2/checkout/orders", "/v2/payments/authorizations", "/v2/payments/captures",
 	"/v1/payments/payouts",
+}
+
+// StripeMutatingPaths lists the Stripe API v1 endpoints where a duplicate POST
+// moves money: PaymentIntents (create, confirm, capture), charges, refunds,
+// payouts and transfers.
+var StripeMutatingPaths = []string{
+	"/v1/payment_intents", "/v1/charges", "/v1/refunds", "/v1/payouts", "/v1/transfers",
+}
+
+// mutatingPathsFor returns the default mutating paths for a provider.
+func mutatingPathsFor(provider string) []string {
+	if strings.EqualFold(provider, "stripe") {
+		return StripeMutatingPaths
+	}
+	return DefaultMutatingPaths
+}
+
+// DefaultConfigFor returns the built-in scenario for a provider.
+func DefaultConfigFor(provider string) Config {
+	if !strings.EqualFold(provider, "stripe") {
+		return DefaultConfig()
+	}
+	return Config{
+		Provider: "stripe",
+		Seed:     42,
+		Rules: []Rule{
+			{Name: "lost-response-on-payment", Match: Match{Method: "POST", PathPrefix: "/v1/payment_intents"}, Fault: FaultDropAfterCommit, Probability: 0.25},
+			{Name: "lost-response-on-refund", Match: Match{Method: "POST", PathPrefix: "/v1/refunds"}, Fault: FaultDropAfterCommit, Probability: 0.25},
+			{Name: "rate-limited", Match: Match{Method: "POST"}, Fault: FaultRateLimit, Probability: 0.10},
+			{Name: "upstream-error", Fault: FaultError500, Probability: 0.05},
+			{Name: "slow-network", Fault: FaultLatency, Probability: 0.20, DelayMS: 800},
+		},
+		Webhooks:       WebhookRules{DuplicateProbability: 0.3, DuplicateCount: 1, MaxDelayMS: 500, ReorderWindowMS: 2000},
+		MutatingPaths:  StripeMutatingPaths,
+		RequestIDPaths: StripeMutatingPaths,
+		MinBackoffMS:   200,
+	}
 }
 
 // DefaultConfig is a scenario that exercises every fault at a moderate rate.
@@ -174,7 +215,7 @@ func ParseConfig(name string, b []byte) (Config, error) {
 		return Config{}, fmt.Errorf("parse %s: %w", name, err)
 	}
 	if len(c.MutatingPaths) == 0 {
-		c.MutatingPaths = DefaultMutatingPaths
+		c.MutatingPaths = mutatingPathsFor(c.Provider)
 	}
 	if c.MinBackoffMS == 0 {
 		c.MinBackoffMS = 200
@@ -187,9 +228,18 @@ func ParseConfig(name string, b []byte) (Config, error) {
 
 // Validate rejects unknown faults and out-of-range probabilities.
 func (c Config) Validate() error {
+	switch strings.ToLower(c.Provider) {
+	case "", "paypal", "stripe":
+	default:
+		return fmt.Errorf("provider must be paypal or stripe, not %q", c.Provider)
+	}
 	for i, r := range c.Rules {
 		if !knownFaults[r.Fault] {
 			return fmt.Errorf("rule %d (%q): unknown fault %q", i, r.Name, r.Fault)
+		}
+		if r.Fault == FaultTokenExpired && strings.EqualFold(c.Provider, "stripe") {
+			// Stripe authenticates with static API keys; nothing expires mid-run.
+			return fmt.Errorf("rule %d (%q): %s models an expiring OAuth token, which Stripe API keys don't have", i, r.Name, r.Fault)
 		}
 		if r.Probability < 0 || r.Probability > 1 {
 			return fmt.Errorf("rule %d (%q): probability must be in [0,1]", i, r.Name)

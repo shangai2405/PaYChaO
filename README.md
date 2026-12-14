@@ -1,4 +1,4 @@
-# PaYChaO: chaos testing for PayPal integrations
+# PaYChaO: chaos testing for PayPal and Stripe integrations
 
 [![ci](https://github.com/shangai2405/PaYChaO/actions/workflows/ci.yml/badge.svg)](https://github.com/shangai2405/PaYChaO/actions/workflows/ci.yml)
 ![Go 1.24+](https://img.shields.io/badge/go-1.24%2B-00ADD8)
@@ -6,7 +6,7 @@
 
 **`paychaos` breaks your PayPal integration on purpose, the way real networks do, and shows you where a retry would charge, refund or pay out twice.**
 
-It is a small proxy, written in Go with no third-party dependencies, that sits between your app and the PayPal sandbox. It lets PayPal process a request and then throws the response away. Then it watches what your code does next.
+It is a small proxy, written in Go with no third-party dependencies, that sits between your app and the PayPal sandbox (or Stripe in test mode, see [Stripe](#stripe)). It lets the provider process a request and then throws the response away. Then it watches what your code does next.
 
 ![make demo: the naive client turns 20 checkouts into 24 orders and an extra refund](docs/demo.gif)
 
@@ -17,8 +17,9 @@ It is a small proxy, written in Go with no third-party dependencies, that sits b
 - [How it works](#how-it-works)
 - [Try it in one minute](#try-it-in-one-minute)
 - [Use it with your app](#use-it-with-your-app)
-- [Scenarios and faults](#scenarios-and-faults)
-- [What it flags](#what-it-flags)
+  - [Stripe](#stripe)
+  - [Webhook handler auditing](#webhook-handler-auditing)
+- [Sweeping seeds](#sweeping-seeds-paychaos-sweep)
 - [Running it in CI](#running-it-in-ci)
 - [Safety](#safety)
 - [Tech stack and layout](#tech-stack-and-layout)
@@ -162,15 +163,45 @@ paychaos -webhook-listen 127.0.0.1:8081 -webhook-target http://127.0.0.1:4000/pa
 
 Here `-webhook-target` is your app's webhook endpoint. Expose the relay through a tunnel and set it as the sandbox app's webhook URL. The relay acknowledges each event to PayPal at once, then delivers it to your app with injected duplicates, random delays and shuffled order. The raw body and every `PAYPAL-*` header are forwarded unchanged, so a duplicate passes signature verification exactly like one of PayPal's own redeliveries. [`webhook-storm.json`](examples/scenarios/webhook-storm.json) turns webhook chaos up and injects no API faults.
 
+### Webhook handler auditing
+
+By itself the relay can only say "this event arrived twice and you acknowledged it twice, so check your database". If your handler tells the relay what it did, paychaos can decide for itself. Report each delivery in one of two ways:
+
+- **Synchronous handlers** set a response header: `Paychaos-Effect: applied` when the side effect ran (order fulfilled, email sent, credit granted), or `Paychaos-Effect: skipped` when the handler recognised a duplicate and ignored it.
+- **Queue-based handlers** POST `{"event_id": "WH-...", "effect": "applied"}` to `/__paychaos/effect` on the relay's address once the worker has done the job. With `-- CMD`, that URL is in `PAYCHAOS_WEBHOOK_EFFECT_URL`.
+
+An event that was applied more than once becomes a HIGH finding, `WEBHOOK_PROCESSED_TWICE`. Like every other finding, it fails the run, shows up in `compare` and is counted in sweeps. Add the header only in test builds. The verdict is only as honest as the handler's report, so put the `applied` call right next to the side effect, not at the top of the handler.
+
+### Stripe
+
+The same engine tests Stripe API v1 integrations. Stripe's idempotency model differs from PayPal's in ways the auditor accounts for:
+
+| | PayPal | Stripe |
+|---|---|---|
+| Header | `PayPal-Request-Id` (up to 38 characters) | `Idempotency-Key` (up to 255 characters) |
+| Same key, same request | Latest state of the resource the first request created | A replay of the first response's status and body, including a `500` |
+| Same key, different body | The new body is silently ignored | `400 idempotency_error` |
+| "Already done" errors | `422 ORDER_ALREADY_CAPTURED`, ... | `400 charge_already_refunded`, `payment_intent_unexpected_state`, ... |
+| Bodies | JSON, decimal strings (`"10.00"`) | Form-encoded, integer smallest units (`amount=1000`) |
+
+```bash
+paychaos -provider stripe                                  # forwards to https://api.stripe.com
+paychaos -provider stripe -upstream mock -- ./my-tests     # or the built-in Stripe-shaped mock
+paychaos scenario -provider stripe > stripe.json           # a scenario file can say "provider": "stripe"
+```
+
+Audited operations: create, confirm and capture PaymentIntents, create and capture charges, refunds, payouts and transfers. `token_expired_401` is rejected for Stripe scenarios, because Stripe API keys don't expire mid-run. To try it, run [`examples/stripe-client`](examples/stripe-client/main.go) with and without `-safe` against [`stripe-lost-responses.json`](examples/scenarios/stripe-lost-responses.json). With seed 7 and 15 payments, the unsafe client gets 6 HIGH findings (53.19 USD at risk in total); the safe one gets none.
+
 ### Command reference
 
 | Command | What it does |
 |---|---|
 | `paychaos [flags]` | Run the fault proxy (and the webhook relay, if asked) until Ctrl-C |
 | `paychaos [flags] -- CMD ARGS...` | Run the proxy, run `CMD` against it (`PAYCHAOS_PROXY_URL` is set for it), and stop when `CMD` exits |
+| `paychaos sweep [-seeds 1-10] [flags] -- CMD ARGS...` | Run `CMD` once per seed and separate findings every seed hits from findings only some seeds hit (see [Sweeping seeds](#sweeping-seeds-paychaos-sweep)) |
 | `paychaos verify-sandbox` | Measure real PayPal sandbox behaviour into a profile for `-mock-profile` |
-| `paychaos mock [-listen ADDR]` | Run the PayPal-shaped mock on its own (default `127.0.0.1:12111`) |
-| `paychaos scenario` | Print the default scenario as JSON |
+| `paychaos mock [-listen ADDR] [-provider stripe]` | Run the PayPal-shaped (or Stripe-shaped) mock on its own (default `127.0.0.1:12111`) |
+| `paychaos scenario [-provider stripe]` | Print the default scenario as JSON |
 | `paychaos validate FILE...` | Check scenario files without running anything |
 | `paychaos compare BASE.json CUR.json` | Compare two reports; exit `2` on findings new in `CUR` at or above `-fail-on` (default `high`) |
 | `paychaos version` | Print the version |
@@ -181,7 +212,8 @@ Here `-webhook-target` is your app's webhook endpoint. Expose the relay through 
 | Flag | Default | Meaning |
 |---|---|---|
 | `-listen` | `127.0.0.1:8080` | Where the proxy listens |
-| `-upstream` | `https://api-m.sandbox.paypal.com` | PayPal sandbox host, or `mock` for the built-in mock |
+| `-provider` | the scenario's, else `paypal` | `paypal` or `stripe` |
+| `-upstream` | `https://api-m.sandbox.paypal.com` (`https://api.stripe.com` for Stripe) | Provider host, or `mock` for the built-in mock |
 | `-allow-upstream` | | Extra upstream host to accept, such as a mock started with `paychaos mock` |
 | `-config` | built-in scenario | Scenario JSON file |
 | `-seed` | the file's seed | Override the scenario's seed |
@@ -208,6 +240,28 @@ paychaos -upstream mock -mock-profile paypal.profile.json ...            # the m
 
 It talks only to the PayPal sandbox over HTTPS, reads credentials from the environment and never writes them anywhere. It creates one order, prints an approval link and waits for you to approve it as a sandbox buyer, then prints *matches*, *differs* or *failed* for each check. `paychaos verify-sandbox -upstream mock` runs the same checks against the built-in mock as a self-test.
 
+## Sweeping seeds: `paychaos sweep`
+
+One run tests one fault sequence. Whether a lost response lands on a refund or on an order depends on the seed, so a real bug can go unseen just because CI's seed never put a fault on that call. `sweep` runs the same workload under many seeds:
+
+```bash
+paychaos sweep -seeds 1-20 -upstream mock -config paychaos.json -- make integration-test
+```
+
+```text
+Seed-dependent (a single run could miss these):
+  [HIGH] UNSAFE_RETRY_AFTER_LOST_RESPONSE on refund_capture: 4 of 8 seeds (seeds 2, 3, 4, 7); replay with -seed 2
+Every seed:
+  ...
+```
+
+That output is from `rotating-id-client` (6 checkouts per seed) with `lost-responses.json` over seeds 1–8. With seed 5 alone, that run reports **no HIGH finding**, yet the client double-creates orders under six of the eight seeds.
+
+- Each seed's JSON report and log go to `-sweep-dir` (default `paychaos-sweep/`), and the combined result goes to `-sweep-report` (default `paychaos-sweep.json`).
+- Findings are grouped by code and operation, because resource ids differ between runs.
+- `-fail-on high` (default) exits `2` if any seed had a HIGH finding. `-fail-on seed-dependent` exits `2` if any finding showed up under only some seeds. `none` never fails.
+- All other flags are passed to each run, except `-seed` and `-report`, which sweep sets itself.
+
 ## Running it in CI
 
 Run your integration tests through `paychaos`, once on the base branch and once on the pull request, with the same seed and scenario. Then fail only on findings the pull request introduced:
@@ -227,7 +281,8 @@ paychaos compare -fail-on medium baseline.json current.json
 
 ## Safety
 
-- **Live money is refused.** Access tokens don't say whether they are sandbox or live, so the guard is a host allowlist. The engine starts only if the upstream is `api-m.sandbox.paypal.com`, `api.sandbox.paypal.com`, the built-in mock, or a host you name with `-allow-upstream`. Anything else fails at startup, before any traffic.
+- **Live money is refused.** PayPal access tokens don't say whether they are sandbox or live, so the guard is a host allowlist. The engine starts only if the upstream is `api-m.sandbox.paypal.com`, `api.sandbox.paypal.com`, the built-in mock, or a host you name with `-allow-upstream`. Anything else fails at startup, before any traffic.
+- **For Stripe, live keys are refused per request.** Stripe's test and live modes share `api.stripe.com`, so a host check can't help there. Every request whose key isn't a test key (`sk_test_`, `rk_test_`) gets a `403` and is never forwarded, whatever the upstream is.
 - **Secrets stay in the engine.** The client secret in the `/v1/oauth2/token` call is never logged, audited or written to a report. Accounts are told apart by a short hash.
 - **Local by default.** The proxy, the webhook relay and the mock bind to `127.0.0.1`.
 
@@ -236,15 +291,15 @@ paychaos compare -fail-on medium baseline.json current.json
 One Go binary (Go 1.24, standard library only, no third-party dependencies): fault proxy, retry auditor, webhook relay, PayPal-shaped mock and reports. No database, server or web UI.
 
 ```text
-cmd/paychaos/       the CLI: proxy, relay, mock, scenario tools, compare, verify-sandbox
+cmd/paychaos/       the CLI: proxy, relay, mock, scenario tools, compare, sweep, verify-sandbox
 internal/chaos/     rule engine, seeded random streams, scenario loading
-internal/proxy/     reverse proxy, sandbox allowlist, fault injection, connection reset
-internal/audit/     operation grouping and retry-safety findings
-internal/money/     amounts from PayPal request and response bodies
-internal/webhook/   duplicating, delaying, reordering relay
-internal/mock/      small PayPal-shaped API with PayPal-Request-Id semantics
+internal/proxy/     reverse proxy, sandbox allowlist, Stripe test-key guard, fault injection, connection reset
+internal/audit/     operation grouping and retry-safety findings; PayPal and Stripe provider models
+internal/money/     amounts from PayPal and Stripe request and response bodies
+internal/webhook/   duplicating, delaying, reordering relay; handler side-effect auditing
+internal/mock/      small PayPal-shaped and Stripe-shaped APIs with their idempotency semantics
 internal/report/    JSON, terminal, JUnit and Markdown reports; report comparison
-examples/           naive, rotating-id and safe clients; scenarios; CI workflows
+examples/           naive, rotating-id and safe PayPal clients; a Stripe client; scenarios; CI workflows
 docs/               roadmap, architecture decisions, QA report
 scripts/            demo, coverage gate, GIF renderer
 ```
@@ -283,6 +338,9 @@ CI runs all of these, plus `staticcheck`, on every push to `main` and every pull
 - Without `operation_id`, two genuine identical purchases in a row can look like a retry if the first one hit a fault, and retries that change the body are missed.
 - The proxy sees requests, not your database, so `COMMITTED_BUT_REPORTED_AS_FAILED` can't tell whether your app reconciled later through webhooks.
 - An operation idle longer than `-settle-after` (default 30 minutes) is judged and released, so a retry that arrives later than that counts as a new operation.
+- The Stripe support has been tested against the built-in Stripe-shaped mock, which follows Stripe's documented idempotency rules, but not yet against Stripe's own test mode. `verify-sandbox` is PayPal-only.
+- `WEBHOOK_PROCESSED_TWICE` depends on the handler reporting its own side effects, so it can only be as accurate as that report.
+- A sweep runs the seeds one after another, so 20 seeds take about 20 times as long as one run.
 
 ## In progress
 

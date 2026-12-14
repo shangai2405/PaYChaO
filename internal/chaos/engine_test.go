@@ -110,3 +110,22 @@ func TestKnownFaultsSortedAndValid(t *testing.T) {
 		}
 	}
 }
+
+func TestStripeScenarioValidation(t *testing.T) {
+	if err := DefaultConfigFor("stripe").Validate(); err != nil {
+		t.Fatalf("built-in Stripe scenario invalid: %v", err)
+	}
+	c, err := ParseConfig("s", []byte(`{"provider":"stripe","seed":1,"rules":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.MutatingPaths) == 0 || c.MutatingPaths[0] != "/v1/payment_intents" {
+		t.Errorf("Stripe scenario should default to Stripe paths, got %v", c.MutatingPaths)
+	}
+	if _, err := ParseConfig("s", []byte(`{"provider":"stripe","rules":[{"name":"t","fault":"token_expired_401","probability":1}]}`)); err == nil {
+		t.Error("token_expired_401 accepted for Stripe, which has no expiring tokens")
+	}
+	if _, err := ParseConfig("s", []byte(`{"provider":"adyen","rules":[]}`)); err == nil {
+		t.Error("unknown provider accepted")
+	}
+}

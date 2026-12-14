@@ -107,12 +107,38 @@ func Build(seed uint64, a *audit.Auditor, relay *webhook.Relay) Report {
 	if relay != nil {
 		r.Webhooks = relay.Summaries()
 		r.WebhookNotes = webhook.Notes(r.Webhooks)
+		if wf := webhookFindings(relay.ProcessedTwice(), r.GeneratedAt); len(wf) > 0 {
+			r.Findings = append(r.Findings, wf...)
+			sort.SliceStable(r.Findings, func(i, j int) bool {
+				return severityRank[r.Findings[i].Severity] < severityRank[r.Findings[j].Severity]
+			})
+		}
 	}
 	if r.Findings == nil {
 		r.Findings = []audit.Finding{}
 	}
 	r.MoneyAtRisk = AtRisk(r.Findings)
 	return r
+}
+
+// webhookFindings turns events the handler applied more than once into
+// findings, so they count towards the exit status, comparisons and sweeps.
+func webhookFindings(ps []webhook.ProcessedTwice, at time.Time) []audit.Finding {
+	out := make([]audit.Finding, 0, len(ps))
+	for _, p := range ps {
+		typ := p.Type
+		if typ == "" {
+			typ = "(unknown type)"
+		}
+		out = append(out, audit.Finding{
+			Code: audit.CodeWebhookProcessedTwice, Severity: audit.High,
+			Path: "webhook " + typ, Operation: "webhook:" + typ, Fingerprint: "wh-" + p.EventID,
+			ObjectIDs: []string{p.EventID}, At: at, Requests: []int{},
+			Message: fmt.Sprintf("webhook event %s (%s) was delivered %d times and the handler applied its side effect %d times. Store processed event ids and skip ones already handled",
+				p.EventID, typ, p.Deliveries, p.Applied),
+		})
+	}
+	return out
 }
 
 // sortedFaults returns the applied faults in name order, so two runs with the

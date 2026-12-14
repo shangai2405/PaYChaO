@@ -1,11 +1,12 @@
 // Command paychaos is a chaos-testing proxy for PayPal REST API integrations
-// (sandbox only).
+// (sandbox only) and Stripe API integrations (test keys only).
 //
 //	paychaos [flags] [-- CMD] run the fault-injecting proxy (and optional webhook relay);
 //	                          with a command, run it against the proxy and stop when it exits
 //	paychaos verify-sandbox   measure real PayPal sandbox behaviour into a profile
 //	paychaos mock [-listen]   run the bundled PayPal-shaped mock API
-//	paychaos scenario         print the default scenario as JSON
+//	paychaos sweep [flags] -- CMD  run CMD under many seeds and report findings that only some seeds hit
+//	paychaos scenario [-provider stripe]  print the default scenario as JSON
 //	paychaos validate FILE... check scenario files without running anything
 //	paychaos compare BASE CUR compare two JSON reports; exit 2 on new findings
 package main
@@ -58,9 +59,21 @@ func cli(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		case "mock":
 			return runMock(ctx, args[1:], stderr)
 		case "scenario":
-			b, _ := json.MarshalIndent(chaos.DefaultConfig(), "", "  ")
+			fs := flag.NewFlagSet("scenario", flag.ContinueOnError)
+			fs.SetOutput(stderr)
+			prov := fs.String("provider", "paypal", "paypal or stripe")
+			if err := fs.Parse(args[1:]); err != nil {
+				return 1
+			}
+			if _, ok := audit.ProviderByName(*prov); !ok {
+				fmt.Fprintf(stderr, "-provider must be paypal or stripe, not %q\n", *prov)
+				return 1
+			}
+			b, _ := json.MarshalIndent(chaos.DefaultConfigFor(*prov), "", "  ")
 			fmt.Fprintln(stdout, string(b))
 			return 0
+		case "sweep":
+			return runSweep(ctx, args[1:], stdout, stderr)
 		case "validate":
 			return runValidate(args[1:], stdout, stderr)
 		case "compare":
@@ -84,7 +97,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("paychaos", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "127.0.0.1:8080", "address the proxy listens on")
-	upstream := fs.String("upstream", "https://api-m.sandbox.paypal.com", `upstream API base URL (a PayPal sandbox host), or "mock" for the built-in mock`)
+	upstream := fs.String("upstream", "https://api-m.sandbox.paypal.com", `upstream API base URL (a PayPal sandbox host, or https://api.stripe.com with -provider stripe), or "mock" for the built-in mock`)
+	providerFlag := fs.String("provider", "", "payment API under test: paypal or stripe (default: the scenario's provider, else paypal)")
 	var allow listFlag
 	fs.Var(&allow, "allow-upstream", "extra upstream host[:port] to accept, e.g. a mock started with `paychaos mock` (repeatable)")
 	cfgPath := fs.String("config", "", "scenario JSON file (default: built-in scenario; see `paychaos scenario`)")
@@ -125,26 +139,47 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	cfg := chaos.DefaultConfig()
+	cfg := chaos.DefaultConfigFor(*providerFlag)
 	if *cfgPath != "" {
 		var err error
 		if cfg, err = chaos.LoadConfig(*cfgPath); err != nil {
 			log.Error("invalid scenario", "err", err)
 			return 1
 		}
+		if *providerFlag != "" && !strings.EqualFold(*providerFlag, nonEmptyString(cfg.Provider, "paypal")) {
+			log.Error("-provider disagrees with the scenario's provider", "flag", *providerFlag, "scenario", nonEmptyString(cfg.Provider, "paypal"))
+			return 1
+		}
 	}
 	if *seed >= 0 {
 		cfg.Seed = uint64(*seed)
 	}
+	prov, ok := audit.ProviderByName(cfg.Provider)
+	if !ok {
+		log.Error("-provider must be paypal or stripe", "value", cfg.Provider)
+		return 1
+	}
+	upstreamSet := false
+	fs.Visit(func(f *flag.Flag) { upstreamSet = upstreamSet || f.Name == "upstream" })
+	if prov.Name == "stripe" && !upstreamSet {
+		*upstream = "https://api.stripe.com"
+	}
 
 	engine := chaos.NewEngine(cfg)
 	auditor := audit.New(cfg.MutatingPaths, time.Duration(cfg.MinBackoffMS)*time.Millisecond).
+		WithProvider(prov).
 		WithRequestIDPaths(cfg.RequestIDPaths).
 		WithOperationID(cfg.OperationID).
 		WithSettleAfter(*settleAfter)
 
 	var up *url.URL
-	if *upstream == "mock" {
+	if *upstream == "mock" && prov.Name == "stripe" {
+		m := httptest.NewServer(mock.NewStripe())
+		defer m.Close()
+		up, _ = url.Parse(m.URL)
+		allow = append(allow, up.Host)
+		log.Info("using built-in Stripe mock upstream", "url", m.URL)
+	} else if *upstream == "mock" {
 		mo := mock.Options{ExecDelay: *mockDelay, ServerErrorEvery: *mockErrEvery, RequestIDTTL: *mockTTL}
 		if *mockProfile != "" {
 			prof, err := mock.LoadProfile(*mockProfile)
@@ -168,7 +203,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	px, err := proxy.New(proxy.Options{Upstream: up, Engine: engine, Auditor: auditor, Logger: log, AllowedHosts: allow})
+	px, err := proxy.New(proxy.Options{Upstream: up, Engine: engine, Auditor: auditor, Logger: log, AllowedHosts: allow, Provider: prov})
 	if err != nil {
 		log.Error("refusing to start", "err", err)
 		return 1
@@ -218,7 +253,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			}
 		}(s)
 	}
-	log.Info("paychaos running", "proxy", pln.Addr().String(), "upstream", up.String(), "seed", cfg.Seed, "webhook_relay", whAddr)
+	log.Info("paychaos running", "provider", prov.Name, "proxy", pln.Addr().String(), "upstream", up.String(), "seed", cfg.Seed, "webhook_relay", whAddr)
 	if onListening != nil {
 		onListening(pln.Addr().String(), whAddr)
 	}
@@ -234,7 +269,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		cmd.Stdout, cmd.Stderr, cmd.Stdin = stdout, stderr, os.Stdin
 		cmd.Env = append(os.Environ(), "PAYCHAOS_PROXY_URL=http://"+pln.Addr().String())
 		if whAddr != "" {
-			cmd.Env = append(cmd.Env, "PAYCHAOS_WEBHOOK_URL=http://"+whAddr)
+			cmd.Env = append(cmd.Env, "PAYCHAOS_WEBHOOK_URL=http://"+whAddr,
+				"PAYCHAOS_WEBHOOK_EFFECT_URL=http://"+whAddr+webhook.EffectPath)
 		}
 		if err := cmd.Start(); err != nil {
 			log.Error("could not start the command", "command", command[0], "err", err)
@@ -301,7 +337,19 @@ func runMock(ctx context.Context, args []string, stderr io.Writer) int {
 	errEvery := fs.Int("server-error-every", 0, "every Nth POST returns 500 after creating the resource (0 = never)")
 	ttl := fs.Duration("request-id-ttl", 0, "forget PayPal-Request-Id values after this long (0 = never)")
 	strict := fs.Bool("strict-tokens", false, "reject bearer tokens the mock did not issue")
+	prov := fs.String("provider", "paypal", "paypal or stripe (the Stripe mock ignores the PayPal-only flags)")
 	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	var h http.Handler
+	switch strings.ToLower(*prov) {
+	case "paypal":
+		h = mock.NewWithOptions(mock.Options{ExecDelay: *delay, ServerErrorEvery: *errEvery,
+			RequestIDTTL: *ttl, StrictTokens: *strict})
+	case "stripe":
+		h = mock.NewStripe()
+	default:
+		fmt.Fprintf(stderr, "-provider must be paypal or stripe, not %q\n", *prov)
 		return 1
 	}
 	ln, err := net.Listen("tcp", *listen)
@@ -309,9 +357,8 @@ func runMock(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintf(stderr, "mock PayPal-shaped API on http://%s (stats at /__mock/stats)\n", ln.Addr())
-	srv := &http.Server{Handler: mock.NewWithOptions(mock.Options{ExecDelay: *delay, ServerErrorEvery: *errEvery,
-		RequestIDTTL: *ttl, StrictTokens: *strict}), ReadHeaderTimeout: 10 * time.Second}
+	fmt.Fprintf(stderr, "mock %s-shaped API on http://%s (stats at /__mock/stats)\n", *prov, ln.Addr())
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	if onListening != nil {
 		onListening(ln.Addr().String(), "")
 	}
@@ -423,4 +470,11 @@ func syncWriter(w io.Writer) io.Writer {
 		return w
 	}
 	return &lockedWriter{w: w}
+}
+
+func nonEmptyString(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }

@@ -52,6 +52,10 @@ const (
 	CodeTruncatedAccepted      = "TRUNCATED_SUCCESS_NOT_RETRIED"
 	CodeAlreadyCaptured        = "ALREADY_CAPTURED_NOT_RECONCILED"
 	CodeTokenNotRefreshed      = "TOKEN_NOT_REFRESHED"
+	// CodeWebhookProcessedTwice is raised from the webhook relay, not from
+	// API traffic: the handler reported applying one event's side effect
+	// more than once.
+	CodeWebhookProcessedTwice = "WEBHOOK_PROCESSED_TWICE"
 )
 
 // AllCodes lists every finding code with its default severity, for docs and
@@ -61,16 +65,7 @@ var AllCodes = map[string]Severity{
 	CodeAmbiguousRetry: Medium, CodeMissingRequestID: Medium, CodeRequestIDReusedNewBody: Medium,
 	CodeRequestIDTooLong: Low, CodeNoBackoff: Low, CodeTruncatedAccepted: Low,
 	CodeAlreadyCaptured: Medium, CodeTokenNotRefreshed: Medium,
-}
-
-// PayPal error issues that mean "this was already done", returned with 422
-// when an operation is repeated without the original PayPal-Request-Id.
-// PayPal blocks the duplicate itself; the risk is that the client treats the
-// error as a failure instead of fetching the resource.
-var alreadyDoneIssues = map[string]bool{
-	"ORDER_ALREADY_CAPTURED":         true,
-	"ORDER_ALREADY_AUTHORIZED":       true,
-	"AUTHORIZATION_ALREADY_CAPTURED": true,
+	CodeWebhookProcessedTwice: High,
 }
 
 // Finding is one problem the auditor detected.
@@ -180,6 +175,7 @@ type Auditor struct {
 	minBackoff time.Duration
 	now        func() time.Time
 	hooks      Hooks
+	p          Provider // idempotency model; PayPal unless WithProvider says otherwise
 
 	records  map[int]*Record   // seq -> record, for operations still held in memory
 	lastSeq  int               // highest seq handed out
@@ -219,6 +215,7 @@ const settleEvery = 256
 // New creates an auditor.
 func New(mutatingPaths []string, minBackoff time.Duration) *Auditor {
 	return &Auditor{
+		p:             PayPal,
 		mutating:      mutatingPaths,
 		requestID:     mutatingPaths,
 		minBackoff:    minBackoff,
@@ -253,6 +250,16 @@ func (a *Auditor) WithRequestIDPaths(paths []string) *Auditor {
 	}
 	return a
 }
+
+// WithProvider switches the auditor to another provider's idempotency model
+// (header, operations, "already done" errors, money format).
+func (a *Auditor) WithProvider(p Provider) *Auditor {
+	a.p = p
+	return a
+}
+
+// Provider returns the idempotency model in use.
+func (a *Auditor) Provider() Provider { return a.p }
 
 // WithHooks installs callbacks for streaming records and findings.
 func (a *Auditor) WithHooks(h Hooks) *Auditor {
@@ -457,7 +464,7 @@ func (a *Auditor) BeginRequest(account, method, path, contentType, requestID str
 	if k, ok := OperationKey(account, method, path, contentType, body, a.opParams); ok {
 		fp = k
 	}
-	amt, _ := money.FromRequest(Operation(method, path), body)
+	amt, _ := a.p.AmountFromRequest(a.p.Operation(method, path), body)
 	return a.begin(method, path, requestID, fp, bodyHash, amt)
 }
 
@@ -475,7 +482,7 @@ func (a *Auditor) begin(method, path, reqID, fp, bodyHash string, amt money.Amou
 	a.tick++
 	a.lastSeq++
 	seq := a.lastSeq
-	op := Operation(method, path)
+	op := a.p.Operation(method, path)
 	rec := Record{Seq: seq, At: now, Method: method, Path: path, Operation: op, RequestID: reqID, Fingerprint: fp, tick: a.tick,
 		AmountMinor: amt.Minor, Currency: amt.Currency}
 
@@ -483,19 +490,19 @@ func (a *Auditor) begin(method, path, reqID, fp, bodyHash string, amt money.Amou
 	case reqID == "" && hasPrefix(a.requestID, path):
 		a.add(Finding{
 			Code: CodeMissingRequestID, Severity: Medium, Path: path, Operation: op, Fingerprint: fp, Requests: []int{seq}, At: now,
-			Message: fmt.Sprintf("POST %s sent without a %s header; PayPal processes a repeated request again, so any retry of it can create a duplicate", path, RequestIDHeader),
+			Message: fmt.Sprintf("POST %s sent without a %s header; %s processes a repeated request again, so any retry of it can create a duplicate", path, a.p.Header, a.p.Label),
 		}, CodeMissingRequestID+opOrPath(op, path))
 	case reqID != "":
-		if len(reqID) > MaxRequestIDLen {
+		if len(reqID) > a.p.MaxKeyLen {
 			a.add(Finding{
 				Code: CodeRequestIDTooLong, Severity: Low, Path: path, Operation: op, Fingerprint: fp, Requests: []int{seq}, At: now,
-				Message: fmt.Sprintf("%s is %d characters; PayPal limits it to %d single-byte characters and recommends a UUID (36)", RequestIDHeader, len(reqID), MaxRequestIDLen),
+				Message: fmt.Sprintf("%s is %d characters; %s limits it to %d characters. A UUID (36) fits both PayPal and Stripe", a.p.Header, len(reqID), a.p.Label, a.p.MaxKeyLen),
 			}, CodeRequestIDTooLong+opOrPath(op, path))
 		}
 		if prev, ok := a.keyFP[reqID]; ok && prev.bodyHash != bodyHash {
 			a.add(Finding{
 				Code: CodeRequestIDReusedNewBody, Severity: Medium, Path: path, Operation: op, Fingerprint: fp, Requests: []int{seq}, At: now,
-				Message: fmt.Sprintf("%s reused with a different body. PayPal answers a repeated id with the latest state of the first request's resource, so this request's own changes are silently ignored. Use one id per logical operation", RequestIDHeader),
+				Message: fmt.Sprintf("%s reused with a different body. %s", a.p.Header, a.p.ReusedKeyEffect),
 			}, CodeRequestIDReusedNewBody+reqID)
 		} else if !ok {
 			a.keyFP[reqID] = keyUse{bodyHash: bodyHash, at: now}
@@ -508,7 +515,7 @@ func (a *Auditor) begin(method, path, reqID, fp, bodyHash string, amt money.Amou
 			a.add(Finding{
 				Code: CodeAmbiguousRetry, Severity: Medium, Path: path, Operation: op, Fingerprint: fp, Requests: []int{prev.Seq, seq}, At: now,
 				Message: fmt.Sprintf("request #%d ended with %s and was retried as #%d with %s. That outcome is indeterminate: retry with the same %s, or look the resource up first, because a new id can start a second operation",
-					prev.Seq, what, seq, idDesc(reqID, prev.RequestID), RequestIDHeader),
+					prev.Seq, what, seq, a.idDesc(reqID, prev.RequestID), a.p.Header),
 			}, fmt.Sprintf("%s-%d", CodeAmbiguousRetry, prev.Seq))
 		}
 		if isRetryable(prev.Fault) && !prev.Done.IsZero() && a.minBackoff > 0 {
@@ -640,9 +647,9 @@ func (a *Auditor) TokenUsed(tokenLabel, method, path string, seq int) {
 		reqs = append(reqs, seq)
 	}
 	a.add(Finding{
-		Code: CodeTokenNotRefreshed, Severity: Medium, Path: path, Operation: Operation(method, path), Requests: reqs, At: a.now(),
-		Message: fmt.Sprintf("%s %s was rejected with 401 invalid_token, and the client then sent %s %s with the same access token. Fetch a new token from /v1/oauth2/token on a 401 before retrying",
-			rej.method, rej.path, method, path),
+		Code: CodeTokenNotRefreshed, Severity: Medium, Path: path, Operation: a.p.Operation(method, path), Requests: reqs, At: a.now(),
+		Message: fmt.Sprintf("%s %s was rejected with 401 invalid_token, and the client then sent %s %s with the same access token. %s",
+			rej.method, rej.path, method, path, nonBlankText(a.p.TokenAdvice, "Get a fresh credential on a 401 before retrying")),
 	}, CodeTokenNotRefreshed+tokenLabel)
 }
 
@@ -775,14 +782,14 @@ func (a *Auditor) CompleteWith(seq int, o Outcome) {
 			Code: CodeUnsafeRetry, Severity: High, Path: r.Path, Operation: r.Operation, Fingerprint: r.Fingerprint,
 			Requests: []int{orig.Seq, r.Seq}, ObjectIDs: ids, At: r.Done,
 			Message: fmt.Sprintf("request #%d succeeded upstream but its response was lost; retry #%d used %s and also succeeded, so %s for one operation (duplicate %s)",
-				orig.Seq, r.Seq, idDesc(r.RequestID, orig.RequestID), created, duplicateWhat(r.Operation)),
+				orig.Seq, r.Seq, a.idDesc(r.RequestID, orig.RequestID), created, duplicateWhat(r.Operation)),
 		}.withAmount(firstKnown(r.Amount(), orig.Amount())), fmt.Sprintf("%s-%d", CodeUnsafeRetry, orig.Seq))
 		// One duplicate has now happened; later retries are judged afresh.
 		a.resolved[orig.Seq] = true
 		return
 	}
-	if alreadyDoneIssues[o.Issue] {
-		// PayPal itself refused the duplicate. Whether the client recovered
+	if a.p.AlreadyDone[o.Issue] {
+		// The provider itself refused the duplicate. Whether the client recovered
 		// is decided at report time by looking for a GET of the resource.
 		return
 	}
@@ -790,18 +797,22 @@ func (a *Auditor) CompleteWith(seq int, o Outcome) {
 		Code: CodeWouldDuplicate, Severity: Medium, Path: r.Path, Operation: r.Operation, Fingerprint: r.Fingerprint,
 		Requests: []int{orig.Seq, r.Seq}, ObjectIDs: ids, At: r.Done,
 		Message: fmt.Sprintf("request #%d succeeded upstream but its response was lost; retry #%d used %s. It failed this time (status %d), but had it succeeded it would have created a duplicate",
-			orig.Seq, r.Seq, idDesc(r.RequestID, orig.RequestID), o.UpstreamStatus),
+			orig.Seq, r.Seq, a.idDesc(r.RequestID, orig.RequestID), o.UpstreamStatus),
 	}.withAmount(firstKnown(orig.Amount(), r.Amount())), fmt.Sprintf("%s-%d-%d", CodeWouldDuplicate, orig.Seq, r.Seq))
 }
 
 func duplicateWhat(op string) string {
 	switch op {
-	case "refund_capture":
+	case "refund_capture", "create_refund":
 		return "refund"
 	case "create_payout":
 		return "payout"
-	case "capture_order", "capture_authorization":
+	case "create_transfer":
+		return "transfer"
+	case "capture_order", "capture_authorization", "capture_payment_intent", "capture_charge":
 		return "capture"
+	case "create_payment_intent", "confirm_payment_intent", "create_charge":
+		return "charge"
 	case "authorize_order":
 		return "authorization"
 	case "create_order":
@@ -843,15 +854,23 @@ func isRetryable(f chaos.Fault) bool {
 	return f == chaos.FaultError500 || f == chaos.FaultRateLimit
 }
 
-func idDesc(now, prev string) string {
+func (a *Auditor) idDesc(now, prev string) string {
+	h := a.p.Header
 	switch {
 	case now == "" && prev == "":
-		return "no " + RequestIDHeader + " on either attempt"
+		return "no " + h + " on either attempt"
 	case now == "":
-		return "no " + RequestIDHeader
+		return "no " + h
 	default:
-		return "a different " + RequestIDHeader + " than the original"
+		return "a different " + h + " than the original"
 	}
+}
+
+func nonBlankText(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }
 
 // resourcePath returns the GET path that reads the resource an "already done"
@@ -872,10 +891,10 @@ func resourcePath(path string) string {
 func (a *Auditor) alreadyDoneIn(recs []*Record) []Finding {
 	var out []Finding
 	for _, r := range recs {
-		if !alreadyDoneIssues[r.Issue] {
+		if !a.p.AlreadyDone[r.Issue] {
 			continue
 		}
-		res := resourcePath(r.Path)
+		res := a.p.ResourcePath(r.Path)
 		if res != "" && a.gets[res].tick > r.tick {
 			continue
 		}
@@ -892,8 +911,8 @@ func (a *Auditor) alreadyDoneIn(recs []*Record) []Finding {
 		out = append(out, Finding{
 			Code: CodeAlreadyCaptured, Severity: Medium, Path: r.Path, Operation: r.Operation, Fingerprint: r.Fingerprint,
 			Requests: reqs, At: r.Done,
-			Message: fmt.Sprintf("%sretry #%d got 422 %s and the client never fetched %s to read the result. PayPal blocked the duplicate, but the client likely recorded a failure for a payment that succeeded",
-				lost, r.Seq, r.Issue, nonBlank(res, "the resource")),
+			Message: fmt.Sprintf("%sretry #%d got %d %s and the client never fetched %s to read the result. %s blocked the duplicate, but the client likely recorded a failure for a payment that succeeded",
+				lost, r.Seq, r.UpstreamStatus, r.Issue, nonBlank(res, "the resource"), a.p.Label),
 		}.withAmount(amt))
 	}
 	return out
@@ -920,7 +939,7 @@ func (a *Auditor) unreconciledIn(recs []*Record) []Finding {
 		if idx[len(idx)-1] != r.Seq {
 			continue // something retried it; judged elsewhere
 		}
-		if res := resourcePath(r.Path); res != "" && a.gets[res].tick > r.tick {
+		if res := a.p.ResourcePath(r.Path); res != "" && a.gets[res].tick > r.tick {
 			continue // the client looked the resource up afterwards
 		}
 		if r.Fault == chaos.FaultTruncateAfterCommit {

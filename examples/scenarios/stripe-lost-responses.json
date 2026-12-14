@@ -1,0 +1,11 @@
+{
+  "provider": "stripe",
+  "seed": 7,
+  "rules": [
+    {"name": "lost-response-on-payment", "match": {"method": "POST", "path_prefix": "/v1/payment_intents"}, "fault": "drop_after_commit", "probability": 0.2},
+    {"name": "lost-response-on-refund", "match": {"method": "POST", "path_prefix": "/v1/refunds"}, "fault": "drop_after_commit", "probability": 0.3},
+    {"name": "500-after-commit", "match": {"method": "POST"}, "fault": "error_500_after_commit", "probability": 0.05}
+  ],
+  "webhooks": {"duplicate_probability": 0.3, "duplicate_count": 1, "max_delay_ms": 200, "reorder_window_ms": 0},
+  "min_backoff_ms": 200
+}

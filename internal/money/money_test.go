@@ -106,3 +106,28 @@ func TestFormat(t *testing.T) {
 		t.Fatalf("totals %+v", tot)
 	}
 }
+
+func TestFromStripe(t *testing.T) {
+	if a, ok := FromStripeRequest("create_payment_intent", []byte("amount=2000&currency=usd&confirm=true")); !ok || a != (Amount{2000, "USD"}) {
+		t.Errorf("request: %+v %v", a, ok)
+	}
+	if _, ok := FromStripeRequest("create_refund", []byte("payment_intent=pi_1")); ok {
+		t.Error("a full refund has no amount in the request")
+	}
+	if a, ok := FromStripeResponse("create_refund", []byte(`{"id":"re_1","amount":500,"currency":"jpy"}`)); !ok || a != (Amount{500, "JPY"}) || Format(a) != "500 JPY" {
+		t.Errorf("JPY refund: %+v %v %s", a, ok, Format(a))
+	}
+	if a, ok := FromStripeResponse("capture_payment_intent", []byte(`{"amount":3000,"amount_received":2500,"currency":"eur"}`)); !ok || a.Minor != 2500 {
+		t.Errorf("partial capture should use amount_received: %+v", a)
+	}
+	// Stripe writes HUF with two decimals; this package keeps PayPal's zero.
+	if a, ok := FromStripeResponse("create_refund", []byte(`{"amount":150000,"currency":"huf"}`)); !ok || a != (Amount{1500, "HUF"}) {
+		t.Errorf("HUF: %+v %v", a, ok)
+	}
+	if _, ok := FromStripeResponse("create_refund", []byte(`{"amount":150050,"currency":"huf"}`)); ok {
+		t.Error("an inexact HUF amount must be unknown, not rounded")
+	}
+	if a, ok := FromStripeResponse("create_payout", []byte(`{"amount":1234,"currency":"kwd"}`)); !ok || Format(a) != "1.234 KWD" {
+		t.Errorf("three-decimal currency: %s", Format(a))
+	}
+}

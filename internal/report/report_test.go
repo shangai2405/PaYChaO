@@ -3,6 +3,8 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/shangai2405/paychao/internal/audit"
 	"github.com/shangai2405/paychao/internal/chaos"
+	"github.com/shangai2405/paychao/internal/webhook"
 )
 
 func sampleAuditor() *audit.Auditor {
@@ -74,5 +77,31 @@ func TestWriteText(t *testing.T) {
 	Build(1, audit.New(nil, 0), nil).WriteText(&buf)
 	if !strings.Contains(buf.String(), "No problems detected") {
 		t.Fatalf("clean run message missing:\n%s", buf.String())
+	}
+}
+
+func TestWebhookProcessedTwiceBecomesHighFinding(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(webhook.EffectHeader, "applied") // never deduplicates
+	}))
+	defer app.Close()
+	relay := webhook.New(app.URL, chaos.WebhookRules{DuplicateProbability: 1, DuplicateCount: 1}, chaos.NewStream(1, chaos.StreamWebhooks), nil)
+	rs := httptest.NewServer(relay)
+	defer rs.Close()
+	resp, err := http.Post(rs.URL, "application/json", strings.NewReader(`{"id":"WH-1","event_type":"PAYMENT.CAPTURE.COMPLETED"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	relay.Close()
+
+	a := audit.New(chaos.DefaultMutatingPaths, 0)
+	a.BeginRequest("acct", "POST", "/v2/checkout/orders", "application/json", "", []byte(`{}`)) // a MEDIUM finding
+	rep := Build(1, a, relay)
+	if !rep.HasHigh() || rep.Findings[0].Code != audit.CodeWebhookProcessedTwice {
+		t.Fatalf("want the webhook finding first and HIGH, got %+v", rep.Findings)
+	}
+	if !strings.Contains(rep.Findings[0].Message, "WH-1") {
+		t.Errorf("message should name the event: %s", rep.Findings[0].Message)
 	}
 }

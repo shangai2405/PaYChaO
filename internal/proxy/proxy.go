@@ -1,5 +1,6 @@
 // Package proxy is the fault-injecting reverse proxy that sits between an
-// application and the PayPal REST API (sandbox only) or the bundled mock.
+// application and the PayPal REST API (sandbox only), the Stripe API (test
+// keys only) or a bundled mock.
 package proxy
 
 import (
@@ -36,6 +37,11 @@ const TokenPath = "/v1/oauth2/token"
 // anything else is refused when the proxy is built, before any traffic.
 var SandboxHosts = []string{"api-m.sandbox.paypal.com", "api.sandbox.paypal.com"}
 
+// StripeHosts are the Stripe hosts paychaos will forward to. Stripe's test
+// and live modes share this host, so for Stripe the live-money guard is the
+// key itself: every request must carry a test key (see stripeKeyAllowed).
+var StripeHosts = []string{"api.stripe.com"}
+
 // hop-by-hop headers are not forwarded (RFC 9110 §7.6.1).
 var hopHeaders = []string{
 	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
@@ -52,6 +58,8 @@ type Options struct {
 	// besides SandboxHosts: the built-in mock, or a mock started separately.
 	AllowedHosts []string
 	Client       *http.Client
+	// Provider is the payment API's idempotency model. Zero means PayPal.
+	Provider audit.Provider
 }
 
 // Proxy implements http.Handler.
@@ -63,15 +71,27 @@ type Proxy struct {
 }
 
 // ErrHostNotAllowed is returned by New for an upstream outside the allowlist.
-var ErrHostNotAllowed = errors.New("upstream host is not a PayPal sandbox host")
+var ErrHostNotAllowed = errors.New("upstream host is not a sandbox or test host for this provider")
 
-// HostAllowed reports whether u may be used as the upstream.
+// HostAllowed reports whether u may be used as the PayPal upstream.
 func HostAllowed(u *url.URL, extra []string) bool {
+	return hostAllowed(u, SandboxHosts, extra)
+}
+
+// safeHosts returns the hosts a provider may forward to over https.
+func safeHosts(p audit.Provider) []string {
+	if p.Name == "stripe" {
+		return StripeHosts
+	}
+	return SandboxHosts
+}
+
+func hostAllowed(u *url.URL, safe, extra []string) bool {
 	if u == nil {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
-	for _, h := range SandboxHosts {
+	for _, h := range safe {
 		if host == h && u.Scheme == "https" {
 			return true
 		}
@@ -91,9 +111,12 @@ func New(opt Options) (*Proxy, error) {
 	if opt.Upstream == nil || opt.Engine == nil || opt.Auditor == nil {
 		return nil, errors.New("proxy: upstream, engine and auditor are required")
 	}
-	if !HostAllowed(opt.Upstream, opt.AllowedHosts) {
-		return nil, fmt.Errorf("%w: %s (allowed: %s over https, or the built-in mock). paychaos refuses anything that could move real money",
-			ErrHostNotAllowed, opt.Upstream.Host, strings.Join(SandboxHosts, ", "))
+	if opt.Provider.Name == "" {
+		opt.Provider = audit.PayPal
+	}
+	if !hostAllowed(opt.Upstream, safeHosts(opt.Provider), opt.AllowedHosts) {
+		return nil, fmt.Errorf("%w: %s (allowed for %s: %s over https, or the built-in mock). paychaos refuses anything that could move real money",
+			ErrHostNotAllowed, opt.Upstream.Host, opt.Provider.Label, strings.Join(safeHosts(opt.Provider), ", "))
 	}
 	if opt.Logger == nil {
 		opt.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -137,26 +160,34 @@ func (p *Proxy) credentials(r *http.Request) (account, tokenLabel string) {
 
 // ServeHTTP applies at most one fault per request and records it for auditing.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == TokenPath {
+	stripe := p.opt.Provider.Name == "stripe"
+	if !stripe && r.URL.Path == TokenPath {
 		p.serveToken(w, r)
+		return
+	}
+	if stripe && !stripeKeyAllowed(r) {
+		// Never forward a live key, whatever the upstream is.
+		p.opt.Logger.Warn("refused a request carrying a Stripe key that is not a test key", "path", r.URL.Path)
+		p.apiError(w, http.StatusForbidden, "PAYCHAOS_LIVE_KEY_REFUSED",
+			"paychaos only forwards Stripe test keys (sk_test_, rk_test_); this request was not sent")
 		return
 	}
 	account, tokenLabel := p.credentials(r)
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil {
-		paypalError(w, http.StatusBadRequest, "INVALID_REQUEST", "", "could not read request body")
+		p.apiError(w, http.StatusBadRequest, "INVALID_REQUEST", "could not read request body")
 		return
 	}
 	if len(body) > maxBody {
-		paypalError(w, http.StatusRequestEntityTooLarge, "INVALID_REQUEST", "", "request body too large")
+		p.apiError(w, http.StatusRequestEntityTooLarge, "INVALID_REQUEST", "request body too large")
 		return
 	}
 
 	audited := p.opt.Auditor.IsMutating(r.Method, r.URL.Path)
 	seq := 0
 	if audited {
-		seq = p.opt.Auditor.BeginRequest(account, r.Method, r.URL.Path, r.Header.Get("Content-Type"), r.Header.Get(audit.RequestIDHeader), body)
+		seq = p.opt.Auditor.BeginRequest(account, r.Method, r.URL.Path, r.Header.Get("Content-Type"), r.Header.Get(p.opt.Provider.Header), body)
 	} else {
 		p.opt.Auditor.Observe(r.Method, r.URL.Path)
 	}
@@ -189,14 +220,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case chaos.FaultError500:
 		complete(0, false, "", "")
 		log.Info("injected 500")
-		paypalError(w, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", "",
+		p.apiError(w, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR",
 			"An internal server error has occurred (injected by paychaos).")
 		return
 
 	case chaos.FaultRateLimit:
 		complete(0, false, "", "")
 		log.Info("injected 429")
-		paypalError(w, http.StatusTooManyRequests, "RATE_LIMIT_REACHED", "",
+		p.apiError(w, http.StatusTooManyRequests, "RATE_LIMIT_REACHED",
 			"Too many requests. Blocked due to rate limiting (injected by paychaos).")
 		return
 
@@ -207,7 +238,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 		}
 		complete(0, false, "", "")
-		paypalError(w, http.StatusGatewayTimeout, "GATEWAY_TIMEOUT", "", "paychaos injected a gateway timeout")
+		p.apiError(w, http.StatusGatewayTimeout, "GATEWAY_TIMEOUT", "paychaos injected a gateway timeout")
 		return
 
 	case chaos.FaultLatency:
@@ -230,23 +261,29 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		complete(0, false, "", "")
 		log.Warn("upstream error", "err", err)
-		paypalError(w, http.StatusBadGateway, "BAD_GATEWAY", "", "paychaos could not reach the upstream: "+err.Error())
+		p.apiError(w, http.StatusBadGateway, "BAD_GATEWAY", "paychaos could not reach the upstream: "+err.Error())
 		return
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		complete(resp.StatusCode, false, "", "")
-		paypalError(w, http.StatusBadGateway, "BAD_GATEWAY", "", "paychaos could not read the upstream response")
+		p.apiError(w, http.StatusBadGateway, "BAD_GATEWAY", "paychaos could not read the upstream response")
 		return
 	}
 	committed := resp.StatusCode >= 200 && resp.StatusCode < 300
 	objectID, issue := "", ""
 	if committed {
-		objectID = CreatedID(respBody)
-		if audited {
-			moved, _ = money.FromResponse(audit.Operation(r.Method, r.URL.Path), respBody)
+		if stripe {
+			objectID = stripeCreatedID(respBody)
+		} else {
+			objectID = CreatedID(respBody)
 		}
+		if audited {
+			moved, _ = p.opt.Provider.AmountFromResponse(p.opt.Provider.Operation(r.Method, r.URL.Path), respBody)
+		}
+	} else if stripe {
+		issue = stripeErrorCode(respBody)
 	} else {
 		issue = errorIssue(respBody)
 	}
@@ -269,7 +306,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case chaos.FaultError500AfterCommit:
 		complete(resp.StatusCode, committed, objectID, issue)
 		log.Info("upstream answered; telling the client 500", "upstream_status", resp.StatusCode)
-		paypalError(w, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", "",
+		p.apiError(w, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR",
 			"An internal server error has occurred (injected by paychaos after the upstream processed the request).")
 		return
 
@@ -475,6 +512,16 @@ func debugID() string {
 	b := make([]byte, 7)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// apiError writes an error in the provider's own error shape, so the client
+// under test parses an injected error exactly as it would a real one.
+func (p *Proxy) apiError(w http.ResponseWriter, status int, name, msg string) {
+	if p.opt.Provider.Name == "stripe" {
+		stripeError(w, status, name, msg)
+		return
+	}
+	paypalError(w, status, name, "", msg)
 }
 
 // paypalError writes an error in PayPal's REST error shape.

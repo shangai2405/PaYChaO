@@ -113,3 +113,27 @@ Short records of the decisions made in the November 2026 production review. Earl
 **Decision.** Delete the TypeScript API (`api/`), PostgreSQL, the Docker image and Compose file, the k6 load test and `internal/ingest`. The CLI loses what only worked with the API: `-report-to`, `-token`, `-run-name`, `-scenario NAME`, `paychaos ci`, `paychaos upload-spill`, and the `new-high` / `new-any` values of `-fail-on` (`high` and `none` remain). This supersedes the "Kept" part of ADR-15.
 
 **Why.** The owner wants a pure terminal tool with nothing to host. Comparing a pull request with its base branch still works without stored history: run both, then `paychaos compare` the two JSON reports (see `examples/ci/github-actions.yml`). Running the tests as the command after `--` replaces the background-and-SIGINT dance.
+
+## ADR-17 · Providers are data, not forks (14 December 2026)
+
+**Decision.** Everything provider-specific in the auditor lives in an `audit.Provider` value: the idempotency header and its length limit, the operation names, the "already done" error codes, how to find the resource to re-read, how money is written, and the wording of findings. `audit.PayPal` is the default and `audit.Stripe` is the second provider. The proxy adds per-provider error shapes, created-id parsing and the safety guard. A scenario's `"provider"` field (or `-provider`) picks one. The fault model, the retry rules and the reports are shared.
+
+**Why.** The bugs are the same everywhere: a lost response followed by a retry that carries no key, or a new key. Only the vocabulary changes. A fork per provider would split every future fix in two.
+
+**Safety.** Stripe's test and live modes share `api.stripe.com`, so the PayPal-style host allowlist can't separate them. The guard is the key prefix instead: a request whose key isn't a test key gets a 403 and is never forwarded, even to a mock.
+
+**Consequence.** The Stripe model and its mock follow Stripe's documentation (replayed responses including 500s, `idempotency_error` on reused keys with new parameters, 255-character keys). It has not been checked against Stripe's test mode, and `verify-sandbox` remains PayPal-only.
+
+## ADR-18 · Seed sweeps classify, they don't average (14 December 2026)
+
+**Decision.** `paychaos sweep` runs the normal `run` once per seed, in-process and one after another, each with its own report file. It then groups findings by code and operation, labels each group *every seed* or *seed-dependent*, and names a seed that reproduces each seed-dependent group.
+
+**Why.** The question a sweep answers is "would one CI run have missed this?", and a list of seeds answers it directly, where a rate or an average would not. Reusing `run` unchanged means a sweep cannot drift from a single run's behaviour. Running seeds in parallel would need one port and one workload per seed, and most test suites can't run twice at once.
+
+## ADR-19 · Webhook handlers report their own side effects (14 December 2026)
+
+**Decision.** The relay counts side effects that the handler reports, either with a `Paychaos-Effect: applied|skipped` response header or with a POST to `/__paychaos/effect`. An event applied more than once becomes `WEBHOOK_PROCESSED_TWICE` (HIGH), a normal finding in the report.
+
+**Why.** The relay can see deliveries but not the application's database. Scraping logs would tie paychaos to one logging format. One header or one HTTP call is the smallest contract that works for both synchronous and queue-based handlers.
+
+**Consequence.** The result is only as honest as the handler's report. When a handler reports nothing, the relay falls back to the earlier advisory notes, so existing users see no change.

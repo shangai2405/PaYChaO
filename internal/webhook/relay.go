@@ -15,6 +15,22 @@
 // -SIG, PAYPAL-CERT-URL, PAYPAL-AUTH-ALGO) are forwarded unchanged, so a
 // duplicate verifies exactly like a real redelivery, whether the handler
 // verifies locally or by posting to /v1/notifications/verify-webhook-signature.
+// Stripe events work the same way; their Stripe-Signature header is forwarded.
+//
+// # Handler auditing
+//
+// On its own the relay can only say "this event was delivered twice and
+// acknowledged twice; check your database". A handler can tell it what it
+// actually did, in either of two ways:
+//
+//   - answer the delivery with the response header Paychaos-Effect: applied
+//     (the side effect ran) or Paychaos-Effect: skipped (recognised as a
+//     duplicate and ignored); or, for handlers that work asynchronously,
+//   - POST {"event_id": "...", "effect": "applied"} to /__paychaos/effect on
+//     the relay's address once the side effect has run.
+//
+// An event whose side effect was applied more than once becomes a HIGH
+// finding, WEBHOOK_PROCESSED_TWICE, in the run's report.
 package webhook
 
 import (
@@ -48,7 +64,16 @@ type Delivery struct {
 	Status    int       `json:"status"`
 	Error     string    `json:"error,omitempty"`
 	At        time.Time `json:"at"`
+	// Effect is what the handler said it did with this delivery, from its
+	// Paychaos-Effect response header: "applied", "skipped" or "".
+	Effect string `json:"effect,omitempty"`
 }
+
+// EffectHeader is the response header a handler sets to report what it did.
+const EffectHeader = "Paychaos-Effect"
+
+// EffectPath is where an asynchronous handler reports a side effect.
+const EffectPath = "/__paychaos/effect"
 
 // EventSummary aggregates deliveries per event.
 type EventSummary struct {
@@ -57,6 +82,10 @@ type EventSummary struct {
 	Deliveries int    `json:"deliveries"`
 	Accepted   int    `json:"accepted_2xx"`
 	Reordered  bool   `json:"reordered"`
+	// Applied and Skipped count what the handler reported doing (see
+	// "Handler auditing"); both are 0 when it reports nothing.
+	Applied int `json:"applied,omitempty"`
+	Skipped int `json:"skipped,omitempty"`
 }
 
 type pending struct {
@@ -80,9 +109,12 @@ type Relay struct {
 	buffer     []pending
 	deliveries []Delivery
 	onDelivery func(Delivery)
-	wg         sync.WaitGroup
-	stop       chan struct{}
-	stopOnce   sync.Once
+	// effects counts side effects reported for each event id, from response
+	// headers and from EffectPath callbacks.
+	effects  map[string]*effectCount
+	wg       sync.WaitGroup
+	stop     chan struct{}
+	stopOnce sync.Once
 }
 
 // New starts a relay. Call Close to flush buffered events.
@@ -92,8 +124,9 @@ func New(target string, rules chaos.WebhookRules, rng Random, log *slog.Logger) 
 	}
 	r := &Relay{
 		target: target, rules: rules, rng: rng, log: log,
-		client: &http.Client{Timeout: 30 * time.Second},
-		stop:   make(chan struct{}),
+		client:  &http.Client{Timeout: 30 * time.Second},
+		stop:    make(chan struct{}),
+		effects: map[string]*effectCount{},
 	}
 	if rules.ReorderWindowMS > 0 {
 		r.wg.Add(1)
@@ -105,6 +138,10 @@ func New(target string, rules chaos.WebhookRules, rng Random, log *slog.Logger) 
 // ServeHTTP accepts an event, acknowledges it immediately (as a well-behaved
 // endpoint should) and schedules chaotic delivery to the target.
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.URL.Path == EffectPath {
+		r.serveEffect(w, req)
+		return
+	}
 	if req.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
@@ -115,12 +152,16 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var ev struct {
-		ID   string `json:"id"`
-		Type string `json:"event_type"`
+		ID         string `json:"id"`
+		Type       string `json:"event_type"` // PayPal
+		StripeType string `json:"type"`       // Stripe
 	}
 	_ = json.Unmarshal(body, &ev)
 	if ev.ID == "" {
 		ev.ID = "(unparsed)"
+	}
+	if ev.Type == "" {
+		ev.Type = ev.StripeType
 	}
 
 	r.mu.Lock()
@@ -194,6 +235,7 @@ func (r *Relay) deliver(p pending, copyN int) {
 		resp, err = r.client.Do(req)
 		if err == nil {
 			d.Status = resp.StatusCode
+			d.Effect = normaliseEffect(resp.Header.Get(EffectHeader))
 			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 		}
@@ -205,6 +247,9 @@ func (r *Relay) deliver(p pending, copyN int) {
 	r.delivered++
 	d.Delivered = r.delivered
 	r.deliveries = append(r.deliveries, d)
+	if d.Effect != "" {
+		r.countEffect(p.id, d.Effect)
+	}
 	hook := r.onDelivery
 	r.mu.Unlock()
 	if hook != nil {
@@ -214,10 +259,99 @@ func (r *Relay) deliver(p pending, copyN int) {
 }
 
 // forwarded reports whether an incoming webhook header is passed on: the
-// content type, user agent and every PAYPAL-* header PayPal signs with.
+// content type, user agent, every PAYPAL-* header PayPal signs with, and
+// Stripe's Stripe-Signature.
 func forwarded(canonicalKey string) bool {
 	k := strings.ToLower(canonicalKey)
-	return k == "content-type" || k == "user-agent" || strings.HasPrefix(k, "paypal-")
+	return k == "content-type" || k == "user-agent" || strings.HasPrefix(k, "paypal-") || k == "stripe-signature"
+}
+
+type effectCount struct{ applied, skipped int }
+
+func normaliseEffect(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "applied":
+		return "applied"
+	case "skipped":
+		return "skipped"
+	}
+	return ""
+}
+
+// countEffect is called with the lock held.
+func (r *Relay) countEffect(eventID, effect string) {
+	c := r.effects[eventID]
+	if c == nil {
+		c = &effectCount{}
+		r.effects[eventID] = c
+	}
+	if effect == "applied" {
+		c.applied++
+	} else {
+		c.skipped++
+	}
+}
+
+// serveEffect accepts {"event_id": "...", "effect": "applied"|"skipped"}
+// from a handler that does its work after acknowledging the delivery.
+func (r *Relay) serveEffect(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var in struct {
+		EventID string `json:"event_id"`
+		Effect  string `json:"effect"`
+	}
+	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&in); err != nil || in.EventID == "" {
+		http.Error(w, `want {"event_id": "...", "effect": "applied" or "skipped"}`, http.StatusBadRequest)
+		return
+	}
+	eff := normaliseEffect(nonEmpty(in.Effect, "applied"))
+	if eff == "" {
+		http.Error(w, `effect must be "applied" or "skipped"`, http.StatusBadRequest)
+		return
+	}
+	r.mu.Lock()
+	r.countEffect(in.EventID, eff)
+	r.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func nonEmpty(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+// Instrumented reports whether the handler reported any effect this run, i.e.
+// whether handler auditing is active.
+func (r *Relay) Instrumented() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.effects) > 0
+}
+
+// ProcessedTwice is an event whose side effect the handler applied more than
+// once.
+type ProcessedTwice struct {
+	EventID    string
+	Type       string
+	Applied    int
+	Deliveries int
+}
+
+// ProcessedTwice lists events the handler reported applying more than once,
+// in the order the relay received them.
+func (r *Relay) ProcessedTwice() []ProcessedTwice {
+	var out []ProcessedTwice
+	for _, s := range r.Summaries() {
+		if s.Applied > 1 {
+			out = append(out, ProcessedTwice{EventID: s.EventID, Type: s.Type, Applied: s.Applied, Deliveries: s.Deliveries})
+		}
+	}
+	return out
 }
 
 // OnDelivery installs a callback run after every delivery attempt, used to
@@ -271,6 +405,13 @@ func (r *Relay) Summaries() []EventSummary {
 		}
 	}
 	sort.Slice(order, func(i, j int) bool { return receivedOrder[order[i]] < receivedOrder[order[j]] })
+	r.mu.Lock()
+	for id, c := range r.effects {
+		if s, ok := byID[id]; ok {
+			s.Applied, s.Skipped = c.applied, c.skipped
+		}
+	}
+	r.mu.Unlock()
 	out := make([]EventSummary, 0, len(order))
 	for _, id := range order {
 		out = append(out, *byID[id])
@@ -284,7 +425,11 @@ func (r *Relay) Summaries() []EventSummary {
 func Notes(sums []EventSummary) []string {
 	var notes []string
 	for _, s := range sums {
-		if s.Deliveries > 1 && s.Accepted == s.Deliveries {
+		if s.Applied > 1 {
+			notes = append(notes, fmt.Sprintf("%s (%s): the handler reported applying its side effect %d times (see WEBHOOK_PROCESSED_TWICE)",
+				s.EventID, s.Type, s.Applied))
+		}
+		if s.Deliveries > 1 && s.Accepted == s.Deliveries && s.Applied+s.Skipped == 0 {
 			notes = append(notes, fmt.Sprintf("%s (%s) was delivered %d times and acknowledged every time; confirm the side effect (fulfilment, email, credit) happened once, e.g. by storing processed event IDs",
 				s.EventID, s.Type, s.Deliveries))
 		}
@@ -293,7 +438,7 @@ func Notes(sums []EventSummary) []string {
 				s.EventID, s.Type))
 		}
 		if s.Accepted < s.Deliveries && s.Accepted > 0 {
-			notes = append(notes, fmt.Sprintf("%s (%s): %d of %d deliveries were rejected; PayPal would keep redelivering rejected events (up to 25 times over 3 days)",
+			notes = append(notes, fmt.Sprintf("%s (%s): %d of %d deliveries were rejected; the provider would keep redelivering rejected events (PayPal: up to 25 times over 3 days)",
 				s.EventID, s.Type, s.Deliveries-s.Accepted, s.Deliveries))
 		}
 	}

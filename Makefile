@@ -26,4 +26,4 @@ demo-gif:
 	./scripts/demo.sh | python3 scripts/render-demo-gif.py docs/demo.gif
 
 clean:
-	rm -rf bin coverage.out paychaos-spill-*.ndjson paychaos-report*.json paychaos-*.txt paychaos-*.xml paychaos-*.md
+	rm -rf bin coverage.out paychaos-sweep paychaos-sweep.json paychaos-spill-*.ndjson paychaos-report*.json paychaos-*.txt paychaos-*.xml paychaos-*.md

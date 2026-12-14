@@ -1,4 +1,4 @@
-// Package money reads the amount a PayPal request moves, so findings can say
+// Package money reads the amount a PayPal or Stripe request moves, so findings can say
 // how much money a bug would duplicate or lose.
 //
 // Amounts are kept in minor units (cents for USD, yen for JPY) as int64 and
@@ -9,6 +9,8 @@ package money
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -22,12 +24,17 @@ type Amount struct {
 func (a Amount) Known() bool { return a.Currency != "" }
 
 // exponent returns the number of minor-unit digits of a currency. PayPal
-// supports these zero-decimal currencies; everything else it supports has
-// two decimals (PayPal has no three-decimal currencies).
+// treats JPY, HUF and TWD as zero-decimal; the rest of the zero- and
+// three-decimal list comes from Stripe, and none of those are PayPal
+// currencies, so the two never disagree except for HUF and TWD (see
+// fromStripeMinor).
 func exponent(currency string) int {
 	switch currency {
-	case "JPY", "HUF", "TWD":
+	case "JPY", "HUF", "TWD",
+		"BIF", "CLP", "DJF", "GNF", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF":
 		return 0
+	case "BHD", "JOD", "KWD", "OMR", "TND":
+		return 3
 	}
 	return 2
 }
@@ -203,6 +210,72 @@ func FromResponse(operation string, body []byte) (Amount, bool) {
 		return b.BatchHeader.Amount.amount()
 	}
 	return Amount{}, false
+}
+
+// FromStripeRequest reads the amount a Stripe request asks for. Stripe
+// bodies are form-encoded, with amount already an integer in the currency's
+// smallest unit ("amount=2000&currency=usd" is 20.00 USD). A refund or a
+// capture without amount moves the full amount, which only the response knows.
+func FromStripeRequest(operation string, body []byte) (Amount, bool) {
+	if operation == "" {
+		return Amount{}, false
+	}
+	v, err := url.ParseQuery(string(body))
+	if err != nil {
+		return Amount{}, false
+	}
+	amount := v.Get("amount")
+	if operation == "capture_payment_intent" && v.Get("amount_to_capture") != "" {
+		amount = v.Get("amount_to_capture")
+	}
+	return fromStripeMinor(amount, v.Get("currency"))
+}
+
+// FromStripeResponse reads the amount a successful Stripe response moved.
+// Refunds, payouts, transfers and charges carry amount and currency; a
+// PaymentIntent capture is best read from amount_received.
+func FromStripeResponse(operation string, body []byte) (Amount, bool) {
+	if operation == "" {
+		return Amount{}, false
+	}
+	var b struct {
+		Amount         *int64 `json:"amount"`
+		AmountReceived *int64 `json:"amount_received"`
+		Currency       string `json:"currency"`
+	}
+	if !decode(body, &b) {
+		return Amount{}, false
+	}
+	n := b.Amount
+	if (operation == "capture_payment_intent" || operation == "confirm_payment_intent") && b.AmountReceived != nil && *b.AmountReceived > 0 {
+		n = b.AmountReceived
+	}
+	if n == nil {
+		return Amount{}, false
+	}
+	return fromStripeMinor(strconv.FormatInt(*n, 10), b.Currency)
+}
+
+// fromStripeMinor converts Stripe's integer smallest-unit amount. Stripe
+// writes HUF and TWD with two decimals, while this package (following PayPal)
+// treats them as zero-decimal, so they are divided by 100 when that is exact
+// and otherwise reported as unknown rather than rounded.
+func fromStripeMinor(value, currency string) (Amount, bool) {
+	currency = strings.ToUpper(strings.TrimSpace(currency))
+	if len(currency) != 3 {
+		return Amount{}, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil || n < 0 {
+		return Amount{}, false
+	}
+	if currency == "HUF" || currency == "TWD" {
+		if n%100 != 0 {
+			return Amount{}, false
+		}
+		n /= 100
+	}
+	return Amount{Minor: n, Currency: currency}, true
 }
 
 // Format renders an amount for people: "1,250.00 USD", "500 JPY".
