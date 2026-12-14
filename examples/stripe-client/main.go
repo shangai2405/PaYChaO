@@ -25,13 +25,19 @@ func main() {
 	if *base == "" {
 		*base = "http://127.0.0.1:8080"
 	}
-	c := client{base: strings.TrimSuffix(*base, "/"), key: "sk_test_paychaos_demo", safe: *safe}
+	key := os.Getenv("STRIPE_SECRET_KEY") // a test key (sk_test_...) for real Stripe test mode
+	if key == "" {
+		key = "sk_test_paychaos_demo" // enough for the built-in mock
+	}
+	c := client{base: strings.TrimSuffix(*base, "/"), key: key, safe: *safe}
 
 	paid, refunded := 0, 0
 	for i := 0; i < *n; i++ {
 		order := fmt.Sprintf("order-%03d", i)
 		pi, ok := c.post("/v1/payment_intents", order+"-pay",
-			url.Values{"amount": {fmt.Sprint(1000 + i)}, "currency": {"usd"}, "confirm": {"true"}, "metadata[order]": {order}})
+			url.Values{"amount": {fmt.Sprint(1000 + i)}, "currency": {"usd"}, "confirm": {"true"}, "metadata[order]": {order},
+				// Stripe's test card; real test mode needs a payment method to confirm with.
+				"payment_method": {"pm_card_visa"}, "payment_method_types[]": {"card"}})
 		if !ok {
 			continue
 		}
