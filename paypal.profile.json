@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "provider": "paypal",
+  "host": "https://api-m.sandbox.paypal.com",
+  "measured_at": "2026-12-15T11:58:32.862388Z",
+  "engine_version": "dev",
+  "checks": [
+    {
+      "id": "create_order_with_source_without_id",
+      "title": "Create order with a payment source and no PayPal-Request-Id",
+      "status": "matches",
+      "assumed": "accepted (201)",
+      "observed": "200"
+    },
+    {
+      "id": "capture_id_in_purchase_units",
+      "title": "Capture id in the capture-order response",
+      "status": "matches",
+      "assumed": "purchase_units[].payments.captures[].id",
+      "observed": "purchase_units[].payments.captures[].id"
+    },
+    {
+      "id": "replay_status",
+      "title": "Repeat the capture with the same PayPal-Request-Id",
+      "status": "differs",
+      "assumed": "201, the same capture",
+      "observed": "200, the same capture"
+    },
+    {
+      "id": "already_captured",
+      "title": "Capture the captured order with a new PayPal-Request-Id",
+      "status": "matches",
+      "assumed": "422 ORDER_ALREADY_CAPTURED",
+      "observed": "422 ORDER_ALREADY_CAPTURED"
+    },
+    {
+      "id": "repeat_refund_without_id",
+      "title": "Two partial refunds of one capture without PayPal-Request-Id",
+      "status": "matches",
+      "assumed": "both succeed (201, 201)",
+      "observed": "201, 201"
+    },
+    {
+      "id": "expired_token",
+      "title": "Request with an expired or invalid access token",
+      "status": "matches",
+      "assumed": "401 invalid_token",
+      "observed": "401 invalid_token"
+    },
+    {
+      "id": "rate_limit",
+      "title": "Rate-limit answer",
+      "status": "skipped",
+      "assumed": "429 RATE_LIMIT_REACHED",
+      "observed": "not measured",
+      "detail": "triggering a real rate limit would mean flooding the sandbox"
+    }
+  ],
+  "behaviour": {
+    "replay_status": 200,
+    "already_captured": {
+      "status": 422,
+      "issue": "ORDER_ALREADY_CAPTURED"
+    },
+    "repeat_refund_without_id": {
+      "status": 201
+    },
+    "create_order_with_source_without_id": {
+      "status": 200
+    },
+    "capture_id_in_purchase_units": true,
+    "expired_token": {
+      "status": 401,
+      "issue": "invalid_token"
+    }
+  }
+}
