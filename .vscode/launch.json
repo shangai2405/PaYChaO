@@ -1,0 +1,12 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "paychaos: PayPal mock + safe client", "type": "go", "request": "launch", "mode": "auto",
+      "program": "${workspaceFolder}/cmd/paychaos", "preLaunchTask": "build",
+      "args": ["-upstream", "mock", "-fail-on", "none", "--", "${workspaceFolder}/bin/safe-client", "-base", "http://127.0.0.1:8080", "-n", "10"] },
+    { "name": "paychaos: Stripe mock", "type": "go", "request": "launch", "mode": "auto",
+      "program": "${workspaceFolder}/cmd/paychaos",
+      "args": ["-provider", "stripe", "-upstream", "mock", "-config", "examples/scenarios/stripe-lost-responses.json"] },
+    { "name": "debug current test", "type": "go", "request": "launch", "mode": "test", "program": "${fileDirname}" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "test (race)", "type": "shell", "command": "make test", "group": { "kind": "test", "isDefault": true }, "problemMatcher": ["$go"] },
+    { "label": "coverage gate", "type": "shell", "command": "make cover", "problemMatcher": ["$go"] },
+    { "label": "build", "type": "shell", "command": "make build && go build -o bin/naive-client ./examples/naive-client && go build -o bin/rotating-id-client ./examples/rotating-id-client && go build -o bin/safe-client ./examples/safe-client && go build -o bin/stripe-client ./examples/stripe-client", "group": { "kind": "build", "isDefault": true }, "problemMatcher": ["$go"] },
+    { "label": "demo (PayPal mock)", "type": "shell", "command": "make demo", "problemMatcher": [] },
+    { "label": "demo (Stripe mock, unsafe vs safe)", "type": "shell",
+      "command": "go build -o bin/paychaos ./cmd/paychaos && go build -o bin/stripe-client ./examples/stripe-client && ./bin/paychaos -provider stripe -upstream mock -config examples/scenarios/stripe-lost-responses.json -fail-on none -- ./bin/stripe-client -n 15 && ./bin/paychaos -provider stripe -upstream mock -config examples/scenarios/stripe-lost-responses.json -fail-on none -- ./bin/stripe-client -n 15 -safe",
+      "problemMatcher": [] },
+    { "label": "sweep demo (8 seeds)", "type": "shell",
+      "command": "go build -o bin/paychaos ./cmd/paychaos && go build -o bin/rotating-id-client ./examples/rotating-id-client && ./bin/paychaos sweep -seeds 1-8 -upstream mock -config examples/scenarios/lost-responses.json -listen 127.0.0.1:18080 -- ./bin/rotating-id-client -base http://127.0.0.1:18080 -n 6",
+      "problemMatcher": [] }
+  ]
+}
