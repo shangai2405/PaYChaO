@@ -122,7 +122,7 @@ Short records of the decisions made in the November 2026 production review. Earl
 
 **Safety.** Stripe's test and live modes share `api.stripe.com`, so the PayPal-style host allowlist can't separate them. The guard is the key prefix instead: a request whose key isn't a test key gets a 403 and is never forwarded, even to a mock.
 
-**Consequence.** The Stripe model and its mock follow Stripe's documentation (replayed responses including 500s, `idempotency_error` on reused keys with new parameters, 255-character keys). It has not been checked against Stripe's test mode, and `verify-sandbox` remains PayPal-only.
+**Consequence.** The Stripe model and its mock follow Stripe's documentation (replayed responses including 500s, `idempotency_error` on reused keys with new parameters, 255-character keys). A manual run against Stripe's test mode on 15 December 2026 matched it (duplicates without keys, none with keys, `idempotency_error` on a reused key). `verify-sandbox` remains PayPal-only.
 
 ## ADR-18 · Seed sweeps classify, they don't average (14 December 2026)
 
