@@ -18,6 +18,8 @@
 //
 //   - a retry with the same id returns the *latest state* of the resource the
 //     first request produced, not a replay of the original response;
+//     a replayed capture is answered 200 even though the first got 201,
+//     as measured on the real sandbox;
 //   - a request without an id is processed again;
 //   - a second request with an id that is still executing gets 409;
 //   - capturing an already captured order is 422 ORDER_ALREADY_CAPTURED.
@@ -342,6 +344,12 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, client string, p [
 				// resource, not a cached copy of its first response.
 				w.Header().Set("Content-Type", "application/json")
 				status := m.status
+				if status == http.StatusCreated && strings.HasSuffix(r.URL.Path, "/capture") {
+					// The real sandbox answers a replayed capture with 200,
+					// not the first capture's 201 (measured with
+					// verify-sandbox; other operations were not measured).
+					status = http.StatusOK
+				}
 				if rs := s.behaviour().ReplayStatus; rs != nil {
 					status = *rs
 				}

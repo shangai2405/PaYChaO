@@ -44,7 +44,7 @@ type Answer struct {
 // Behaviour is what the mock can be told to do differently.
 type Behaviour struct {
 	// ReplayStatus is the status of a repeated capture with the same
-	// PayPal-Request-Id (the mock's default repeats the original status).
+	// PayPal-Request-Id (default 200, as measured on the real sandbox).
 	ReplayStatus *int `json:"replay_status,omitempty"`
 	// AlreadyCaptured is the answer to capturing a captured order with a new
 	// or no request id (default 422 ORDER_ALREADY_CAPTURED).

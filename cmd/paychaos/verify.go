@@ -253,14 +253,17 @@ func runVerifySandbox(ctx context.Context, args []string, stdout, stderr io.Writ
 	// 4. Same request id again.
 	{
 		const title = "Repeat the capture with the same PayPal-Request-Id"
-		assumed := fmt.Sprintf("%d, the same capture", first.status)
+		// Measured on the real sandbox (15 December 2026): a replayed capture
+		// answers 200, not the 201 of the first capture.
+		const assumedStatus = http.StatusOK
+		assumed := fmt.Sprintf("%d, the same capture", assumedStatus)
 		a, err := c.do(ctx, http.MethodPost, "/v2/checkout/orders/"+orderID+"/capture", c.token, capID, nil)
 		if err != nil {
 			fail("replay_status", title, assumed, err)
 		} else {
 			same := strings.Contains(string(a.raw), captureID) && captureID != ""
 			obs := fmt.Sprintf("%d, %s", a.status, map[bool]string{true: "the same capture", false: "a different or no capture"}[same])
-			add(mock.Check{ID: "replay_status", Title: title, Status: verdict(a.status == first.status && same), Assumed: assumed, Observed: obs})
+			add(mock.Check{ID: "replay_status", Title: title, Status: verdict(a.status == assumedStatus && same), Assumed: assumed, Observed: obs})
 			prof.Behaviour.ReplayStatus = intp(a.status)
 		}
 	}

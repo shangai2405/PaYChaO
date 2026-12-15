@@ -317,7 +317,7 @@ func TestCaptureSameRequestIDReturnsLatestState(t *testing.T) {
 	capURL := h.proxy.URL + "/v2/checkout/orders/" + id + "/capture"
 	_, _ = call(t, http.MethodPost, capURL, "tok", "cap-"+id, nil)
 	r2, err := call(t, http.MethodPost, capURL, "tok", "cap-"+id, nil)
-	if err != nil || r2.status != 201 || r2.body["status"] != "COMPLETED" {
+	if err != nil || r2.status != 200 // real sandbox answers a replayed capture with 200 || r2.body["status"] != "COMPLETED" {
 		t.Fatalf("retry: %+v %v", r2, err)
 	}
 	recs := h.auditor.Records()
