@@ -345,7 +345,10 @@ CI runs all of these, plus `staticcheck`, on every push to `main` and every pull
 
 ## In progress
 
-`paychaos verify-sandbox` has not yet been run against a real PayPal sandbox account; its checks, the profile format and the mock's use of it are tested against the built-in mock. See [docs/ROADMAP.md](docs/ROADMAP.md).
+- `verify-sandbox` has been run against a real PayPal sandbox account (15 December 2026); the measured profile is committed as [`paypal.profile.json`](paypal.profile.json). Its rate-limit check (`429`) was not measured, because the sandbox can't be made to rate-limit on demand.
+- Stripe has no automated equivalent of `verify-sandbox` yet; its test-mode check was a manual run (see [Limitations](#limitations)).
+
+See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Licence
 

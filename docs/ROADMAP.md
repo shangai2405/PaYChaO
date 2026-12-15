@@ -40,7 +40,7 @@ Still open:
 
 > **Update, 14 December 2026.** F5 (seed sweeps: `paychaos sweep`) and F9 (webhook handler auditing: `WEBHOOK_PROCESSED_TWICE`) are built, and so is the Stripe part of F8 (`-provider stripe`, with a Stripe-shaped mock and a test-key guard). See ADR-17 to ADR-19. Stripe support has since been run against real Stripe test mode (15 December 2026): duplicates were caught for the unsafe client and none for the safe one.
 
-> **Update, 10 November 2026.** F1 (money at risk), F2 (sandbox verification), F3 (pull-request bot) and F7 (automatic spill upload) are built, together with two items from the product audit: problems tracked across runs (new, open, fixed, regressed, ignored) and scenarios loaded by name with versions. See ADR-10 to ADR-14 and the QA report. F2's command exists and is tested against the mock; it has not yet been run against a real sandbox account.
+> **Update, 10 November 2026.** F1 (money at risk), F2 (sandbox verification), F3 (pull-request bot) and F7 (automatic spill upload) are built, together with two items from the product audit: problems tracked across runs (new, open, fixed, regressed, ignored) and scenarios loaded by name with versions. See ADR-10 to ADR-14 and the QA report. F2's command exists and is tested against the mock; it has not yet been run against a real sandbox account. *(Since run against a real sandbox on 15 December 2026: 5 checks matched, 1 differed and was fixed in the mock, 1 not measured.)*
 
 Each proposal states the problem it solves. Effort: S (days), M (1–2 weeks), L (a month or more).
 
