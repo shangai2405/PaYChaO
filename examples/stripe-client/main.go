@@ -37,7 +37,10 @@ func main() {
 		pi, ok := c.post("/v1/payment_intents", order+"-pay",
 			url.Values{"amount": {fmt.Sprint(1000 + i)}, "currency": {"usd"}, "confirm": {"true"}, "metadata[order]": {order},
 				// Stripe's test card; real test mode needs a payment method to confirm with.
-				"payment_method": {"pm_card_visa"}, "payment_method_types[]": {"card"}})
+				// Accounts now choose payment methods in the Dashboard (payment_method_types
+				// is refused), and confirming without return_url can fail when a redirect-based
+				// method is enabled, so pass one; the card itself never redirects.
+				"payment_method": {"pm_card_visa"}, "return_url": {"https://example.com/paychaos/return"}})
 		if !ok {
 			continue
 		}
