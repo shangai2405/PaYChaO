@@ -338,6 +338,7 @@ CI runs all of these, plus `staticcheck`, on every push to `main` and every pull
 - Without `operation_id`, two genuine identical purchases in a row can look like a retry if the first one hit a fault, and retries that change the body are missed.
 - The proxy sees requests, not your database, so `COMMITTED_BUT_REPORTED_AS_FAILED` can't tell whether your app reconciled later through webhooks.
 - An operation idle longer than `-settle-after` (default 30 minutes) is judged and released, so a retry that arrives later than that counts as a new operation.
+- The PayPal model was checked against the real PayPal sandbox with `verify-sandbox` on 15 December 2026: 5 checks matched, 1 was not measured (rate limiting), and 1 differed. A replayed capture is answered `200`, not `201`; the mock now does the same.
 - The Stripe support was run against Stripe's real test mode on 15 December 2026 with `examples/stripe-client` and `stripe-lost-responses.json` (seed 7, 10 payments). The client without idempotency keys produced 5 HIGH findings: 4 duplicate PaymentIntents and 1 duplicate refund, each matched to real `pi_`/`re_` ids. The safe client produced none. Stripe also answered a key reused with different parameters with `idempotency_error`, as the model assumes. There is no automated Stripe equivalent of `verify-sandbox` yet.
 - `WEBHOOK_PROCESSED_TWICE` depends on the handler reporting its own side effects, so it can only be as accurate as that report.
 - A sweep runs the seeds one after another, so 20 seeds take about 20 times as long as one run.

@@ -77,7 +77,7 @@ Ordered by impact over effort, and by dependency:
 
 1. **Done:** F1 money at risk, F3 PR bot, F7 spill upload, F2 sandbox verification (needs a first real sandbox run), problems across runs, scenarios by name.
 2. **Done (December 2026):** F5 seed sweeps, F9 webhook handler auditing, F8 Stripe provider.
-3. **Next:** run `verify-sandbox` against a real PayPal sandbox and commit the profile; F4 scenario recommendations.
+3. **Next:** F4 scenario recommendations.
 4. **Later:** more providers (Braintree, Adyen, Razorpay), F10 assistant.
 
 ## 7. Long-term vision
