@@ -31,9 +31,13 @@ func main() {
 	}
 	c := client{base: strings.TrimSuffix(*base, "/"), key: key, safe: *safe}
 
+	// Keys must be unique per logical operation across runs too: Stripe keeps
+	// a key for at least 24 hours and rejects it with idempotency_error if a
+	// later run reuses it with different parameters.
+	run := fmt.Sprintf("run%d", time.Now().UnixNano())
 	paid, refunded := 0, 0
 	for i := 0; i < *n; i++ {
-		order := fmt.Sprintf("order-%03d", i)
+		order := fmt.Sprintf("%s-order-%03d", run, i)
 		pi, ok := c.post("/v1/payment_intents", order+"-pay",
 			url.Values{"amount": {fmt.Sprint(1000 + i)}, "currency": {"usd"}, "confirm": {"true"}, "metadata[order]": {order},
 				// Stripe's test card; real test mode needs a payment method to confirm with.
