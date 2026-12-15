@@ -193,3 +193,13 @@ func TestStripeAlreadyCapturedNotReconciled(t *testing.T) {
 		t.Fatalf("no %s finding: %+v", audit.CodeAlreadyCaptured, h.auditor.Findings())
 	}
 }
+
+func TestStripeErrorWithoutCodeKeepsMessage(t *testing.T) {
+	got := stripeErrorCode([]byte(`{"error":{"type":"invalid_request_error","message":"Missing required param: amount."}}`))
+	if got != "invalid_request_error: Missing required param: amount." {
+		t.Errorf("got %q", got)
+	}
+	if stripeErrorCode([]byte(`{"error":{"code":"charge_already_refunded","message":"x"}}`)) != "charge_already_refunded" {
+		t.Error("code should win when present")
+	}
+}

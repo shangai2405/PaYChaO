@@ -51,6 +51,8 @@ func main() {
 	fmt.Printf("stripe-client (safe=%v): %d/%d payments reported paid, %d refunds reported\n", *safe, paid, *n, refunded)
 }
 
+var shownError bool
+
 type client struct {
 	base, key string
 	safe      bool
@@ -79,6 +81,10 @@ func (c client) post(path, opKey string, form url.Values) (map[string]any, bool)
 		}
 		var out map[string]any
 		_ = json.Unmarshal(b, &out)
+		if resp.StatusCode != 200 && !shownError {
+			shownError = true // print the first rejection so a setup problem is obvious
+			fmt.Fprintf(os.Stderr, "stripe-client: %s answered %d: %s\n", path, resp.StatusCode, strings.TrimSpace(string(b)))
+		}
 		return out, resp.StatusCode == 200
 	}
 	return nil, false

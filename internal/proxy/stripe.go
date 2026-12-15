@@ -41,13 +41,27 @@ func stripeCreatedID(body []byte) string {
 func stripeErrorCode(body []byte) string {
 	var e struct {
 		Error struct {
-			Code string `json:"code"`
+			Code    string `json:"code"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &e) != nil {
 		return ""
 	}
-	return e.Error.Code
+	if e.Error.Code != "" {
+		return e.Error.Code
+	}
+	// Many Stripe validation errors carry no code, only a type and a message.
+	// Keep both so the report says why the request was refused.
+	if e.Error.Type == "" && e.Error.Message == "" {
+		return ""
+	}
+	msg := e.Error.Message
+	if len(msg) > 200 {
+		msg = msg[:200] + "..."
+	}
+	return strings.TrimSpace(e.Error.Type + ": " + msg)
 }
 
 // stripeError writes an error in Stripe's shape:
