@@ -1,0 +1,448 @@
+{
+  "generated_at": "2026-12-15T12:23:36.731211Z",
+  "seed": 7,
+  "findings": [
+    {
+      "code": "UNSAFE_RETRY_AFTER_LOST_RESPONSE",
+      "severity": "HIGH",
+      "message": "request #1 succeeded upstream but its response was lost; retry #2 used no Idempotency-Key on either attempt and also succeeded, so pi_3UmulFEDZ9ptrDxg1izz560c and pi_3UmulGEDZ9ptrDxg1t5rSso9 were both created for one operation (duplicate charge)",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "d643c37236a4",
+      "requests": [
+        1,
+        2
+      ],
+      "object_ids": [
+        "pi_3UmulFEDZ9ptrDxg1izz560c",
+        "pi_3UmulGEDZ9ptrDxg1t5rSso9"
+      ],
+      "at": "2026-12-15T17:53:18.723541+05:30",
+      "amount_minor": 1000,
+      "currency": "USD"
+    },
+    {
+      "code": "UNSAFE_RETRY_AFTER_LOST_RESPONSE",
+      "severity": "HIGH",
+      "message": "request #4 succeeded upstream but its response was lost; retry #5 used no Idempotency-Key on either attempt and also succeeded, so pi_3UmulIEDZ9ptrDxg0N5fTL8M and pi_3UmulJEDZ9ptrDxg0rmpzLJJ were both created for one operation (duplicate charge)",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "38e6ec397f0f",
+      "requests": [
+        4,
+        5
+      ],
+      "object_ids": [
+        "pi_3UmulIEDZ9ptrDxg0N5fTL8M",
+        "pi_3UmulJEDZ9ptrDxg0rmpzLJJ"
+      ],
+      "at": "2026-12-15T17:53:22.229833+05:30",
+      "amount_minor": 1001,
+      "currency": "USD"
+    },
+    {
+      "code": "UNSAFE_RETRY_AFTER_LOST_RESPONSE",
+      "severity": "HIGH",
+      "message": "request #7 succeeded upstream but its response was lost; retry #8 used no Idempotency-Key on either attempt and also succeeded, so pi_3UmulLEDZ9ptrDxg0IaIhzeV and pi_3UmulMEDZ9ptrDxg05zPcOqz were both created for one operation (duplicate charge)",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "b432b0e14266",
+      "requests": [
+        7,
+        8
+      ],
+      "object_ids": [
+        "pi_3UmulLEDZ9ptrDxg0IaIhzeV",
+        "pi_3UmulMEDZ9ptrDxg05zPcOqz"
+      ],
+      "at": "2026-12-15T17:53:25.043721+05:30",
+      "amount_minor": 1003,
+      "currency": "USD"
+    },
+    {
+      "code": "UNSAFE_RETRY_AFTER_LOST_RESPONSE",
+      "severity": "HIGH",
+      "message": "request #8 succeeded upstream but its response was lost; retry #9 used no Idempotency-Key on either attempt and also succeeded, so pi_3UmulMEDZ9ptrDxg05zPcOqz and pi_3UmulNEDZ9ptrDxg0FRm9wru were both created for one operation (duplicate charge)",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "b432b0e14266",
+      "requests": [
+        8,
+        9
+      ],
+      "object_ids": [
+        "pi_3UmulMEDZ9ptrDxg05zPcOqz",
+        "pi_3UmulNEDZ9ptrDxg0FRm9wru"
+      ],
+      "at": "2026-12-15T17:53:25.939745+05:30",
+      "amount_minor": 1003,
+      "currency": "USD"
+    },
+    {
+      "code": "UNSAFE_RETRY_AFTER_LOST_RESPONSE",
+      "severity": "HIGH",
+      "message": "request #10 succeeded upstream but its response was lost; retry #11 used no Idempotency-Key on either attempt and also succeeded, so re_3UmulNEDZ9ptrDxg0ZLQEKYp and re_3UmulNEDZ9ptrDxg0afy9IoG were both created for one operation (duplicate refund)",
+      "path": "/v1/refunds",
+      "operation": "create_refund",
+      "fingerprint": "30ed8adbef5b",
+      "requests": [
+        10,
+        11
+      ],
+      "object_ids": [
+        "re_3UmulNEDZ9ptrDxg0ZLQEKYp",
+        "re_3UmulNEDZ9ptrDxg0afy9IoG"
+      ],
+      "at": "2026-12-15T17:53:28.073735+05:30",
+      "amount_minor": 300,
+      "currency": "USD"
+    },
+    {
+      "code": "MISSING_REQUEST_ID",
+      "severity": "MEDIUM",
+      "message": "POST /v1/payment_intents sent without a Idempotency-Key header; Stripe processes a repeated request again, so any retry of it can create a duplicate",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "d643c37236a4",
+      "requests": [
+        1
+      ],
+      "at": "2026-12-15T17:53:16.447578+05:30"
+    },
+    {
+      "code": "MISSING_REQUEST_ID",
+      "severity": "MEDIUM",
+      "message": "POST /v1/refunds sent without a Idempotency-Key header; Stripe processes a repeated request again, so any retry of it can create a duplicate",
+      "path": "/v1/refunds",
+      "operation": "create_refund",
+      "fingerprint": "c24cdb6c2821",
+      "requests": [
+        3
+      ],
+      "at": "2026-12-15T17:53:18.725138+05:30"
+    }
+  ],
+  "request_count": 19,
+  "requests": [
+    {
+      "seq": 1,
+      "at": "2026-12-15T17:53:16.447578+05:30",
+      "done": "2026-12-15T17:53:17.766197+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "d643c37236a4",
+      "rule": "lost-response-on-payment",
+      "fault": "drop_after_commit",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulFEDZ9ptrDxg1izz560c",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1000,
+      "currency": "USD"
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-15T17:53:17.768845+05:30",
+      "done": "2026-12-15T17:53:18.723541+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "d643c37236a4",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulGEDZ9ptrDxg1t5rSso9",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1000,
+      "currency": "USD"
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-15T17:53:18.725138+05:30",
+      "done": "2026-12-15T17:53:19.999158+05:30",
+      "method": "POST",
+      "path": "/v1/refunds",
+      "operation": "create_refund",
+      "fingerprint": "c24cdb6c2821",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "re_3UmulGEDZ9ptrDxg1x0yDLxL",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 300,
+      "currency": "USD"
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-15T17:53:20+05:30",
+      "done": "2026-12-15T17:53:20.916713+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "38e6ec397f0f",
+      "rule": "lost-response-on-payment",
+      "fault": "drop_after_commit",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulIEDZ9ptrDxg0N5fTL8M",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1001,
+      "currency": "USD"
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-15T17:53:20.917949+05:30",
+      "done": "2026-12-15T17:53:22.229833+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "38e6ec397f0f",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulJEDZ9ptrDxg0rmpzLJJ",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1001,
+      "currency": "USD"
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-15T17:53:22.230673+05:30",
+      "done": "2026-12-15T17:53:23.151283+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "be45dbaa211a",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulKEDZ9ptrDxg0qnGMXrq",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1002,
+      "currency": "USD"
+    },
+    {
+      "seq": 7,
+      "at": "2026-12-15T17:53:23.152144+05:30",
+      "done": "2026-12-15T17:53:24.08353+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "b432b0e14266",
+      "rule": "lost-response-on-payment",
+      "fault": "drop_after_commit",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulLEDZ9ptrDxg0IaIhzeV",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1003,
+      "currency": "USD"
+    },
+    {
+      "seq": 8,
+      "at": "2026-12-15T17:53:24.084543+05:30",
+      "done": "2026-12-15T17:53:25.043721+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "b432b0e14266",
+      "rule": "lost-response-on-payment",
+      "fault": "drop_after_commit",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulMEDZ9ptrDxg05zPcOqz",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1003,
+      "currency": "USD"
+    },
+    {
+      "seq": 9,
+      "at": "2026-12-15T17:53:25.044962+05:30",
+      "done": "2026-12-15T17:53:25.939745+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "b432b0e14266",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulNEDZ9ptrDxg0FRm9wru",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1003,
+      "currency": "USD"
+    },
+    {
+      "seq": 10,
+      "at": "2026-12-15T17:53:25.940809+05:30",
+      "done": "2026-12-15T17:53:27.167681+05:30",
+      "method": "POST",
+      "path": "/v1/refunds",
+      "operation": "create_refund",
+      "fingerprint": "30ed8adbef5b",
+      "rule": "500-after-commit",
+      "fault": "error_500_after_commit",
+      "upstream_status": 200,
+      "object_id": "re_3UmulNEDZ9ptrDxg0ZLQEKYp",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 300,
+      "currency": "USD"
+    },
+    {
+      "seq": 11,
+      "at": "2026-12-15T17:53:27.168564+05:30",
+      "done": "2026-12-15T17:53:28.073735+05:30",
+      "method": "POST",
+      "path": "/v1/refunds",
+      "operation": "create_refund",
+      "fingerprint": "30ed8adbef5b",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "re_3UmulNEDZ9ptrDxg0afy9IoG",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 300,
+      "currency": "USD"
+    },
+    {
+      "seq": 12,
+      "at": "2026-12-15T17:53:28.074401+05:30",
+      "done": "2026-12-15T17:53:28.937536+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "c116ec9a21b1",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulQEDZ9ptrDxg0dRUNl0d",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1004,
+      "currency": "USD"
+    },
+    {
+      "seq": 13,
+      "at": "2026-12-15T17:53:28.938139+05:30",
+      "done": "2026-12-15T17:53:29.854001+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "403754afab08",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulREDZ9ptrDxg0Qaq1ouV",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1005,
+      "currency": "USD"
+    },
+    {
+      "seq": 14,
+      "at": "2026-12-15T17:53:29.85475+05:30",
+      "done": "2026-12-15T17:53:30.78313+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "1ddb9d3f1bf1",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulSEDZ9ptrDxg0DuAdg0r",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1006,
+      "currency": "USD"
+    },
+    {
+      "seq": 15,
+      "at": "2026-12-15T17:53:30.783852+05:30",
+      "done": "2026-12-15T17:53:32.033764+05:30",
+      "method": "POST",
+      "path": "/v1/refunds",
+      "operation": "create_refund",
+      "fingerprint": "a3669e4834ae",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "re_3UmulSEDZ9ptrDxg0hIXny21",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 300,
+      "currency": "USD"
+    },
+    {
+      "seq": 16,
+      "at": "2026-12-15T17:53:32.034555+05:30",
+      "done": "2026-12-15T17:53:32.914919+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "68d81e54571a",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulUEDZ9ptrDxg1GPNECK4",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1007,
+      "currency": "USD"
+    },
+    {
+      "seq": 17,
+      "at": "2026-12-15T17:53:32.915841+05:30",
+      "done": "2026-12-15T17:53:34.210297+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "fe689a379c8b",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulVEDZ9ptrDxg1wKbJ1A1",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1008,
+      "currency": "USD"
+    },
+    {
+      "seq": 18,
+      "at": "2026-12-15T17:53:34.211122+05:30",
+      "done": "2026-12-15T17:53:35.439563+05:30",
+      "method": "POST",
+      "path": "/v1/payment_intents",
+      "operation": "create_payment_intent",
+      "fingerprint": "81f9340af903",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "pi_3UmulWEDZ9ptrDxg1ShIYYXu",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 1009,
+      "currency": "USD"
+    },
+    {
+      "seq": 19,
+      "at": "2026-12-15T17:53:35.440302+05:30",
+      "done": "2026-12-15T17:53:36.727919+05:30",
+      "method": "POST",
+      "path": "/v1/refunds",
+      "operation": "create_refund",
+      "fingerprint": "7d35a34e38f2",
+      "fault": "none",
+      "upstream_status": 200,
+      "object_id": "re_3UmulWEDZ9ptrDxg1jY2Yhzd",
+      "response_delivered": false,
+      "committed": true,
+      "amount_minor": 300,
+      "currency": "USD"
+    }
+  ],
+  "faults_applied": {
+    "drop_after_commit": 4,
+    "error_500_after_commit": 1
+  },
+  "money_at_risk": [
+    {
+      "currency": "USD",
+      "amount_minor": 4307,
+      "findings": 5
+    }
+  ]
+}
